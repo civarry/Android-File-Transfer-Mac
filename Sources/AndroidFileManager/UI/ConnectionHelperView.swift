@@ -29,6 +29,7 @@ struct ConnectionHelperView: View {
     @State private var manualConnectHostPort = ""
     @State private var copiedURL = false
     @State private var isDropTargeted = false
+    @State private var forceShowDropQR = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -500,9 +501,41 @@ struct ConnectionHelperView: View {
         }
     }
 
-    // MARK: - Tab 3: Quick Camera Drop (Zero Developer Options)
+    // MARK: - Tab 3: Camera QR (LocalSend-Style Two-Way Wi-Fi Drop)
+
+    private var shouldShowConnectedDropStage: Bool {
+        guard !forceShowDropQR else { return false }
+        return dropServer.isPhoneConnected
+            || !dropServer.activeTransfers.isEmpty
+            || !dropServer.receivedItems.isEmpty
+            || !dropServer.sharedFiles.isEmpty
+    }
 
     private var quickDropContent: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if shouldShowConnectedDropStage {
+                connectedDropStage
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985)))
+            } else {
+                qrSetupDropStage
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985)))
+            }
+
+            if let err = dropServer.statusError {
+                Text(err)
+                    .font(.system(size: 12.5))
+                    .foregroundColor(WarmTheme.danger)
+            }
+        }
+        .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.85), value: shouldShowConnectedDropStage)
+        .onChange(of: dropServer.isPhoneConnected) { connected in
+            if connected {
+                forceShowDropQR = false
+            }
+        }
+    }
+
+    private var qrSetupDropStage: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .center, spacing: 20) {
                 qrCodeBox(
@@ -516,135 +549,31 @@ struct ConnectionHelperView: View {
                         tint: WarmTheme.tealSoft,
                         ink: WarmTheme.teal,
                         title: "Point your phone's Camera at this QR",
-                        detail: "Tap the link that pops up to open a private transfer page on your home Wi-Fi."
+                        detail: "Tap the link that pops up. Both screens switch automatically once your phone connects."
                     )
 
                     numberedStep(
                         number: "2",
                         tint: WarmTheme.tealSoft,
                         ink: WarmTheme.teal,
-                        title: "Send photos straight to Mac Downloads",
-                        detail: "Choose photos or videos on your phone, or drop files on this window to send them to your phone."
+                        title: "Send photos, videos, or any file both ways",
+                        detail: "Photos from your phone save straight into Mac Downloads. Drop files here anytime to send to your phone."
                     )
 
-                    if !dropServer.shareURLString.isEmpty {
-                        Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(dropServer.shareURLString, forType: .string)
-                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                                copiedURL = true
-                            }
-                            Task {
-                                try? await Task.sleep(nanoseconds: 1_800_000_000)
-                                await MainActor.run {
-                                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                                        copiedURL = false
-                                    }
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: copiedURL ? "checkmark" : "doc.on.doc")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundColor(copiedURL ? WarmTheme.teal : WarmTheme.inkSecondary)
-                                Text(copiedURL ? "Link copied" : shortDisplayURL)
-                                    .font(.system(size: 11.5, design: .monospaced))
-                                    .foregroundColor(copiedURL ? WarmTheme.teal : WarmTheme.inkSecondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
-                            .padding(.horizontal, 10)
-                            .frame(height: 28)
-                            .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(WarmTheme.windowBackground)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .stroke(WarmTheme.border, lineWidth: 1)
-                            )
+                    HStack(spacing: 8) {
+                        if !dropServer.shareURLString.isEmpty {
+                            copyableLinkPill
                         }
-                        .buttonStyle(.plain)
-                        .help("Copy transfer link")
+
+                        if dropServer.isPhoneConnected || !dropServer.receivedItems.isEmpty || !dropServer.sharedFiles.isEmpty {
+                            Button("Back to Transfers") {
+                                forceShowDropQR = false
+                            }
+                            .buttonStyle(WarmSecondaryButtonStyle(height: 28, horizontalPadding: 10))
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            if let err = dropServer.statusError {
-                Text(err)
-                    .font(.system(size: 12.5))
-                    .foregroundColor(WarmTheme.danger)
-            }
-
-            if !dropServer.sharedFiles.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Ready for your phone to download")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(WarmTheme.inkSecondary)
-
-                    ForEach(dropServer.sharedFiles) { file in
-                        HStack(spacing: 8) {
-                            Image(systemName: "doc.fill")
-                                .font(.system(size: 12))
-                                .foregroundColor(WarmTheme.accent)
-                            Text(file.name)
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundColor(WarmTheme.inkPrimary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Text("(\(file.formattedSize))")
-                                .font(.system(size: 11.5).monospacedDigit())
-                                .foregroundColor(WarmTheme.inkSecondary)
-                            Spacer()
-                            Button {
-                                dropServer.removeSharedFile(file)
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundColor(WarmTheme.inkTertiary)
-                                    .frame(width: 22, height: 22)
-                            }
-                            .buttonStyle(.plain)
-                            .help("Remove from Quick Drop")
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(WarmTheme.windowBackground))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(WarmTheme.border, lineWidth: 1))
-                    }
-                }
-            }
-
-            if !dropServer.receivedItems.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Saved to Mac Downloads")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(WarmTheme.teal)
-
-                    ForEach(dropServer.receivedItems.prefix(4)) { item in
-                        HStack(spacing: 8) {
-                            AnimatedSuccessCheckCircle(size: 22)
-                            Text(item.name)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundColor(WarmTheme.inkPrimary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Text(item.formattedSize)
-                                .font(.system(size: 11.5).monospacedDigit())
-                                .foregroundColor(WarmTheme.inkSecondary)
-                            Spacer()
-                            Button("Show in Finder") {
-                                NSWorkspace.shared.activateFileViewerSelecting([item.savedURL])
-                            }
-                            .buttonStyle(WarmSecondaryButtonStyle(height: 26, horizontalPadding: 9))
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(WarmTheme.windowBackground))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(WarmTheme.teal.opacity(0.35), lineWidth: 1))
-                    }
-                }
             }
 
             HStack(spacing: 12) {
@@ -655,8 +584,8 @@ struct ConnectionHelperView: View {
 
                     Text(
                         dropServer.isRunning
-                            ? "Private on your local Wi-Fi, never uploaded to the internet"
-                            : "Starting local Wi-Fi drop..."
+                            ? "Ready on \(dropServer.macDisplayName) (local Wi-Fi only)"
+                            : "Starting local Wi-Fi transfer..."
                     )
                     .font(.system(size: 12.5))
                     .foregroundColor(WarmTheme.inkSecondary)
@@ -678,6 +607,295 @@ struct ConnectionHelperView: View {
         }
     }
 
+    private var connectedDropStage: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // Live presence header pill
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(dropServer.isPhoneConnected ? WarmTheme.teal : WarmTheme.accent)
+                    .frame(width: 9, height: 9)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(
+                        dropServer.isPhoneConnected
+                            ? "\(dropServer.connectedPhoneName ?? "Phone") connected on Wi-Fi"
+                            : "Waiting for phone to stay on transfer page"
+                    )
+                    .font(.system(size: 13.5, weight: .bold))
+                    .foregroundColor(WarmTheme.inkPrimary)
+
+                    Text("Files sent from your phone save automatically to your Mac Downloads folder.")
+                        .font(.system(size: 12))
+                        .foregroundColor(WarmTheme.inkSecondary)
+                }
+
+                Spacer(minLength: 8)
+
+                Button {
+                    forceShowDropQR = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "qrcode")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text("Show QR")
+                    }
+                }
+                .buttonStyle(WarmSecondaryButtonStyle(height: 30, horizontalPadding: 11))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(dropServer.isPhoneConnected ? WarmTheme.tealSoft : WarmTheme.windowBackground)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(dropServer.isPhoneConnected ? WarmTheme.teal.opacity(0.35) : WarmTheme.border, lineWidth: 1)
+            )
+
+            // Active incoming upload progress rows
+            if !dropServer.activeTransfers.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Receiving from phone")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(WarmTheme.accent)
+
+                    ForEach(dropServer.activeTransfers) { transfer in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(transfer.name)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundColor(WarmTheme.inkPrimary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer()
+                                Text(transfer.percentText)
+                                    .font(.system(size: 12.5, weight: .bold).monospacedDigit())
+                                    .foregroundColor(WarmTheme.accent)
+                                    .contentTransition(.numericText())
+                            }
+
+                            GeometryReader { barGeo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(WarmTheme.border)
+                                    Capsule()
+                                        .fill(WarmTheme.accent)
+                                        .frame(width: max(barGeo.size.width * transfer.fraction, 6))
+                                }
+                            }
+                            .frame(height: 5)
+
+                            Text(transfer.progressSummary)
+                                .font(.system(size: 11.5).monospacedDigit())
+                                .foregroundColor(WarmTheme.inkSecondary)
+                        }
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 11).fill(WarmTheme.windowBackground))
+                        .overlay(RoundedRectangle(cornerRadius: 11).stroke(WarmTheme.rowSelectedBorder, lineWidth: 1))
+                    }
+                }
+            }
+
+            // Send to Phone drop zone & shared list
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Send to Phone")
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundColor(WarmTheme.inkPrimary)
+                    Spacer()
+                    if !dropServer.sharedFiles.isEmpty {
+                        Button("Clear List") {
+                            dropServer.clearSharedFiles()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(WarmTheme.inkSecondary)
+                    }
+                }
+
+                HStack(spacing: 12) {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 22))
+                        .foregroundColor(isDropTargeted ? WarmTheme.accent : WarmTheme.inkTertiary)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(isDropTargeted ? "Release to share with your phone" : "Drop files or folders from your Mac here")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(WarmTheme.inkPrimary)
+                        Text("They appear immediately under the From Mac tab on your phone.")
+                            .font(.system(size: 12))
+                            .foregroundColor(WarmTheme.inkSecondary)
+                    }
+
+                    Spacer()
+
+                    Button("Choose Files...") {
+                        promptShareFilesToPhone()
+                    }
+                    .buttonStyle(WarmPrimaryButtonStyle(height: 31, horizontalPadding: 13))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(isDropTargeted ? WarmTheme.accentSoft : WarmTheme.windowBackground)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(
+                            style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])
+                        )
+                        .foregroundColor(isDropTargeted ? WarmTheme.accent : WarmTheme.borderStrong)
+                )
+
+                if !dropServer.sharedFiles.isEmpty {
+                    VStack(spacing: 6) {
+                        ForEach(dropServer.sharedFiles) { file in
+                            HStack(spacing: 10) {
+                                LocalFileMiniThumb(url: file.url, isImage: file.isImage, label: file.fileExtensionLabel)
+
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(file.name)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(WarmTheme.inkPrimary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Text(file.formattedSize)
+                                        .font(.system(size: 11.5).monospacedDigit())
+                                        .foregroundColor(WarmTheme.inkSecondary)
+                                }
+
+                                Spacer()
+
+                                if file.downloadCount > 0 {
+                                    Text("Saved on phone")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundColor(WarmTheme.teal)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Capsule().fill(WarmTheme.tealSoft))
+                                }
+
+                                Button {
+                                    dropServer.removeSharedFile(file)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundColor(WarmTheme.inkTertiary)
+                                        .frame(width: 24, height: 24)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Remove file")
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(RoundedRectangle(cornerRadius: 9).fill(WarmTheme.windowBackground))
+                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(WarmTheme.border, lineWidth: 1))
+                        }
+                    }
+                }
+            }
+
+            // Received from Phone list
+            if !dropServer.receivedItems.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Saved to Mac Downloads (\(dropServer.receivedItems.count))")
+                            .font(.system(size: 12.5, weight: .bold).monospacedDigit())
+                            .foregroundColor(WarmTheme.teal)
+                        Spacer()
+                        Button("Clear") {
+                            dropServer.clearReceivedItems()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(WarmTheme.inkSecondary)
+                    }
+
+                    VStack(spacing: 6) {
+                        ForEach(dropServer.receivedItems.prefix(5)) { item in
+                            HStack(spacing: 10) {
+                                LocalFileMiniThumb(
+                                    url: item.savedURL,
+                                    isImage: item.isImage,
+                                    label: item.savedURL.pathExtension.uppercased()
+                                )
+
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(item.name)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(WarmTheme.inkPrimary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Text(item.formattedSize)
+                                        .font(.system(size: 11.5).monospacedDigit())
+                                        .foregroundColor(WarmTheme.inkSecondary)
+                                }
+
+                                Spacer()
+
+                                Button("Open") {
+                                    NSWorkspace.shared.open(item.savedURL)
+                                }
+                                .buttonStyle(WarmSecondaryButtonStyle(height: 27, horizontalPadding: 10))
+
+                                Button("Show in Finder") {
+                                    NSWorkspace.shared.activateFileViewerSelecting([item.savedURL])
+                                }
+                                .buttonStyle(WarmSecondaryButtonStyle(height: 27, horizontalPadding: 10))
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(RoundedRectangle(cornerRadius: 9).fill(WarmTheme.windowBackground))
+                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(WarmTheme.teal.opacity(0.32), lineWidth: 1))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var copyableLinkPill: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(dropServer.shareURLString, forType: .string)
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                copiedURL = true
+            }
+            Task {
+                try? await Task.sleep(nanoseconds: 1_800_000_000)
+                await MainActor.run {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                        copiedURL = false
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: copiedURL ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(copiedURL ? WarmTheme.teal : WarmTheme.inkSecondary)
+                Text(copiedURL ? "Link copied" : shortDisplayURL)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundColor(copiedURL ? WarmTheme.teal : WarmTheme.inkSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(WarmTheme.windowBackground)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .stroke(WarmTheme.border, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .help("Copy transfer link")
+    }
+
     private var shortDisplayURL: String {
         if let qIdx = dropServer.shareURLString.firstIndex(of: "?") {
             return String(dropServer.shareURLString[..<qIdx])
@@ -690,7 +908,7 @@ struct ConnectionHelperView: View {
         panel.title = "Choose files to make available to your phone"
         panel.prompt = "Share to Phone"
         panel.canChooseFiles = true
-        panel.canChooseDirectories = false
+        panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
 
         if panel.runModal() == .OK, !panel.urls.isEmpty {
@@ -923,6 +1141,52 @@ struct WirelessConnectSheet: View {
         }
         .frame(width: 780, height: 590)
         .background(WarmTheme.windowBackground)
+    }
+}
+
+private struct LocalFileMiniThumb: View {
+    let url: URL
+    let isImage: Bool
+    let label: String
+    @State private var thumb: NSImage?
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(WarmTheme.accentSoft)
+
+            if let thumb {
+                Color.clear
+                    .overlay(
+                        Image(nsImage: thumb)
+                            .resizable()
+                            .scaledToFill()
+                    )
+                    .clipped()
+            } else {
+                Text(label.isEmpty ? "FILE" : String(label.prefix(4)))
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundColor(WarmTheme.accent)
+            }
+        }
+        .frame(width: 34, height: 34)
+        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .task(id: url.path) {
+            guard isImage else { return }
+            let target = url
+            let cgImage: CGImage? = await Task.detached(priority: .utility) {
+                guard let src = CGImageSourceCreateWithURL(target as CFURL, nil) else { return nil }
+                let opts: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 96
+                ]
+                return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+            }.value
+            if !Task.isCancelled, let cgImage {
+                thumb = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+            }
+        }
     }
 }
 

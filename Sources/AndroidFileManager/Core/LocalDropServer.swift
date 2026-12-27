@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ImageIO
 import Network
 
 struct SharedDropFile: Identifiable, Equatable {
@@ -7,9 +8,40 @@ struct SharedDropFile: Identifiable, Equatable {
     let url: URL
     let name: String
     let size: Int64
+    let isImage: Bool
+    var downloadCount: Int = 0
 
     var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+    }
+
+    var fileExtensionLabel: String {
+        let ext = url.pathExtension.uppercased()
+        if ext.isEmpty { return "FILE" }
+        if ext == "JPEG" { return "JPG" }
+        return ext.count > 4 ? String(ext.prefix(4)) : ext
+    }
+}
+
+struct ActiveDropTransfer: Identifiable, Equatable {
+    let id: String
+    let name: String
+    var bytesReceived: Int64
+    let totalBytes: Int64
+
+    var fraction: Double {
+        guard totalBytes > 0 else { return 0 }
+        return min(max(Double(bytesReceived) / Double(totalBytes), 0), 1)
+    }
+
+    var percentText: String {
+        "\(Int((fraction * 100).rounded()))%"
+    }
+
+    var progressSummary: String {
+        let done = ByteCountFormatter.string(fromByteCount: bytesReceived, countStyle: .file)
+        let total = ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file)
+        return "\(done) of \(total)"
     }
 }
 
@@ -19,6 +51,7 @@ struct ReceivedDropItem: Identifiable, Equatable {
     let savedURL: URL
     let size: Int64
     let receivedAt: Date
+    let isImage: Bool
 
     var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
@@ -29,11 +62,16 @@ private final class DropStateBox: @unchecked Sendable {
     private let lock = NSLock()
     private var token: String = ""
     private var files: [SharedDropFile] = []
+    private var macName: String = "Mac"
+    private var thumbCache: [String: Data] = [:]
 
-    func update(token: String, files: [SharedDropFile]) {
+    func update(token: String, files: [SharedDropFile], macName: String) {
         lock.lock()
         self.token = token
         self.files = files
+        self.macName = macName
+        let validIDs = Set(files.map(\.id))
+        thumbCache = thumbCache.filter { validIDs.contains($0.key) }
         lock.unlock()
     }
 
@@ -48,28 +86,64 @@ private final class DropStateBox: @unchecked Sendable {
         defer { lock.unlock() }
         return files
     }
+
+    func currentMacName() -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return macName
+    }
+
+    func cachedThumb(id: String) -> Data? {
+        lock.lock()
+        defer { lock.unlock() }
+        return thumbCache[id]
+    }
+
+    func storeThumb(id: String, data: Data) {
+        lock.lock()
+        thumbCache[id] = data
+        lock.unlock()
+    }
 }
 
-/// Lightweight local-Wi-Fi HTTP server for zero-setup "Quick Camera Drop":
-/// scan the QR code with any phone's normal Camera app to send photos/files straight
-/// to Mac Downloads or download files dropped from the Mac.
+/// Lightweight local-Wi-Fi HTTP server for zero-setup "Camera QR" transfer:
+/// scan the QR code with any phone's normal Camera app to open a LocalSend-inspired
+/// mobile page for fast two-way photo, video, and file transfer over local Wi-Fi.
 @MainActor
 final class LocalDropServer: ObservableObject {
     @Published var isRunning: Bool = false
     @Published var shareURLString: String = ""
     @Published var qrImage: NSImage?
     @Published var sharedFiles: [SharedDropFile] = []
+    @Published var activeTransfers: [ActiveDropTransfer] = []
     @Published var receivedItems: [ReceivedDropItem] = []
+    @Published var connectedPhoneName: String?
+    @Published var lastPhoneSeenAt: Date?
     @Published var statusError: String?
+
+    let macDisplayName: String = {
+        let name = Host.current().localizedName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let name, !name.isEmpty { return name }
+        return "This Mac"
+    }()
+
+    var isPhoneConnected: Bool {
+        guard let last = lastPhoneSeenAt else { return false }
+        return Date().timeIntervalSince(last) < 12
+    }
 
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "com.cjcarito.AndroidFileManager.LocalDropServer", qos: .userInitiated)
     private var sessionToken: String = ""
     private var port: UInt16 = 0
     private var hostIP: String = ""
+    private var presenceTimer: Task<Void, Never>?
 
-    // Thread-safe snapshot for network queue access
     private nonisolated let stateBox = DropStateBox()
+
+    private nonisolated static let imageExtensions: Set<String> = [
+        "jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "bmp", "tif", "tiff"
+    ]
 
     func start() {
         if isRunning, listener != nil { return }
@@ -96,10 +170,11 @@ final class LocalDropServer: ObservableObject {
                             self.qrImage = QRCodeGenerator.makeImage(from: url, size: 360)
                             self.isRunning = true
                             self.statusError = nil
+                            self.startPresenceWatchdog()
                         }
                     case .failed(let error):
                         self.isRunning = false
-                        self.statusError = "Could not start local Wi-Fi drop: \(error.localizedDescription)"
+                        self.statusError = "Could not start Camera QR server: \(error.localizedDescription)"
                     case .cancelled:
                         self.isRunning = false
                     default:
@@ -113,34 +188,72 @@ final class LocalDropServer: ObservableObject {
             listener = newListener
             newListener.start(queue: queue)
         } catch {
-            statusError = "Could not start local Wi-Fi drop: \(error.localizedDescription)"
+            statusError = "Could not start Camera QR server: \(error.localizedDescription)"
             isRunning = false
         }
     }
 
     func stop() {
+        presenceTimer?.cancel()
+        presenceTimer = nil
         listener?.cancel()
         listener = nil
         isRunning = false
+        connectedPhoneName = nil
+        lastPhoneSeenAt = nil
+        activeTransfers.removeAll()
+    }
+
+    func rotateSession() {
+        connectedPhoneName = nil
+        lastPhoneSeenAt = nil
+        sessionToken = Self.randomToken(length: 14)
+        updateSnapshots()
+        if port > 0 {
+            let url = "http://\(hostIP):\(port)/?t=\(sessionToken)"
+            shareURLString = url
+            qrImage = QRCodeGenerator.makeImage(from: url, size: 360)
+        }
     }
 
     func addSharedFiles(_ urls: [URL]) {
+        var expanded: [URL] = []
+        let fm = FileManager.default
         for url in urls {
             guard url.isFileURL else { continue }
             var isDir: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else {
-                continue
+            guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
+            if isDir.boolValue {
+                if let children = try? fm.contentsOfDirectory(
+                    at: url,
+                    includingPropertiesForKeys: [.isRegularFileKey],
+                    options: [.skipsHiddenFiles]
+                ) {
+                    for child in children {
+                        let vals = try? child.resourceValues(forKeys: [.isRegularFileKey])
+                        if vals?.isRegularFile == true {
+                            expanded.append(child)
+                        }
+                    }
+                }
+            } else {
+                expanded.append(url)
             }
+        }
+
+        for url in expanded {
             if sharedFiles.contains(where: { $0.url.path == url.path }) {
                 continue
             }
-            let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+            let attrs = try? fm.attributesOfItem(atPath: url.path)
             let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+            let ext = url.pathExtension.lowercased()
             let item = SharedDropFile(
                 id: Self.randomToken(length: 8),
                 url: url,
                 name: url.lastPathComponent,
-                size: size
+                size: size,
+                isImage: Self.imageExtensions.contains(ext)
             )
             sharedFiles.append(item)
         }
@@ -152,20 +265,59 @@ final class LocalDropServer: ObservableObject {
         updateSnapshots()
     }
 
+    func clearSharedFiles() {
+        sharedFiles.removeAll()
+        updateSnapshots()
+    }
+
     func clearReceivedItems() {
         receivedItems.removeAll()
     }
 
+    private func startPresenceWatchdog() {
+        presenceTimer?.cancel()
+        presenceTimer = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                if Task.isCancelled { break }
+                guard let self else { break }
+                if let last = self.lastPhoneSeenAt, Date().timeIntervalSince(last) >= 12 {
+                    self.connectedPhoneName = nil
+                    self.lastPhoneSeenAt = nil
+                }
+            }
+        }
+    }
+
     private func updateSnapshots() {
-        stateBox.update(token: sessionToken, files: sharedFiles)
+        stateBox.update(token: sessionToken, files: sharedFiles, macName: macDisplayName)
     }
 
-    private nonisolated func currentToken() -> String {
-        stateBox.currentToken()
+    private nonisolated func recordPhoneSeen(userAgent: String?) {
+        let parsed = Self.parsePhoneLabel(from: userAgent)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.lastPhoneSeenAt = Date()
+            if self.connectedPhoneName == nil || parsed != "Phone Browser" {
+                self.connectedPhoneName = parsed
+            }
+        }
     }
 
-    private nonisolated func currentSharedFiles() -> [SharedDropFile] {
-        stateBox.currentFiles()
+    private nonisolated static func parsePhoneLabel(from userAgent: String?) -> String {
+        guard let ua = userAgent, !ua.isEmpty else { return "Phone Browser" }
+        if ua.contains("Pixel") {
+            if let range = ua.range(of: #"Pixel[^;)\/]*"#, options: .regularExpression) {
+                let model = String(ua[range]).trimmingCharacters(in: .whitespaces)
+                if !model.isEmpty { return model }
+            }
+            return "Google Pixel"
+        }
+        if ua.contains("iPhone") { return "iPhone" }
+        if ua.contains("iPad") { return "iPad" }
+        if ua.contains("SM-") { return "Samsung Galaxy" }
+        if ua.contains("Android") { return "Android Phone" }
+        return "Phone Browser"
     }
 
     // MARK: - Streaming HTTP Connection Handler
@@ -248,7 +400,7 @@ final class LocalDropServer: ObservableObject {
             return (item.name, val)
         })
 
-        let expectedToken = currentToken()
+        let expectedToken = stateBox.currentToken()
         let providedToken = queryMap["t"] ?? headers["x-drop-token"] ?? ""
         guard !expectedToken.isEmpty, providedToken == expectedToken else {
             sendSimpleResponse(
@@ -260,8 +412,10 @@ final class LocalDropServer: ObservableObject {
             return
         }
 
+        recordPhoneSeen(userAgent: headers["user-agent"])
+
         if method == "GET" && path == "/" {
-            let html = Self.renderPhoneWebPage(token: expectedToken)
+            let html = Self.renderPhoneWebPage(token: expectedToken, macName: stateBox.currentMacName())
             sendSimpleResponse(
                 connection: connection,
                 status: "200 OK",
@@ -272,15 +426,21 @@ final class LocalDropServer: ObservableObject {
         }
 
         if method == "GET" && path == "/api/files" {
-            let items = currentSharedFiles().map { file -> [String: Any] in
+            let items = stateBox.currentFiles().map { file -> [String: Any] in
                 [
                     "id": file.id,
                     "name": file.name,
                     "size": file.size,
-                    "formattedSize": file.formattedSize
+                    "formattedSize": file.formattedSize,
+                    "isImage": file.isImage,
+                    "ext": file.fileExtensionLabel
                 ]
             }
-            let json = (try? JSONSerialization.data(withJSONObject: ["files": items])) ?? Data("{\"files\":[]}".utf8)
+            let payload: [String: Any] = [
+                "macName": stateBox.currentMacName(),
+                "files": items
+            ]
+            let json = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{\"files\":[]}".utf8)
             sendSimpleResponse(
                 connection: connection,
                 status: "200 OK",
@@ -290,11 +450,37 @@ final class LocalDropServer: ObservableObject {
             return
         }
 
+        if method == "GET" && path.hasPrefix("/api/thumb/") {
+            let fileID = String(path.dropFirst("/api/thumb/".count))
+            guard let match = stateBox.currentFiles().first(where: { $0.id == fileID && $0.isImage }) else {
+                sendSimpleResponse(connection: connection, status: "404 Not Found", contentType: "text/plain", body: Data("No thumbnail".utf8))
+                return
+            }
+            if let cached = stateBox.cachedThumb(id: fileID) {
+                sendSimpleResponse(connection: connection, status: "200 OK", contentType: "image/jpeg", body: cached)
+                return
+            }
+            if let thumbData = Self.makeJPEGThumbnail(for: match.url, maxPixelSize: 220) {
+                stateBox.storeThumb(id: fileID, data: thumbData)
+                sendSimpleResponse(connection: connection, status: "200 OK", contentType: "image/jpeg", body: thumbData)
+            } else {
+                sendSimpleResponse(connection: connection, status: "404 Not Found", contentType: "text/plain", body: Data("No thumbnail".utf8))
+            }
+            return
+        }
+
         if method == "GET" && path.hasPrefix("/api/download/") {
             let fileID = String(path.dropFirst("/api/download/".count))
-            guard let match = currentSharedFiles().first(where: { $0.id == fileID }) else {
+            guard let match = stateBox.currentFiles().first(where: { $0.id == fileID }) else {
                 sendSimpleResponse(connection: connection, status: "404 Not Found", contentType: "text/plain", body: Data("File not found".utf8))
                 return
+            }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if let idx = self.sharedFiles.firstIndex(where: { $0.id == fileID }) {
+                    self.sharedFiles[idx].downloadCount += 1
+                    self.updateSnapshots()
+                }
             }
             streamDownloadFile(match, on: connection)
             return
@@ -316,7 +502,7 @@ final class LocalDropServer: ObservableObject {
         sendSimpleResponse(connection: connection, status: "404 Not Found", contentType: "text/plain", body: Data("Not found".utf8))
     }
 
-    // MARK: - Streaming Upload (Phone -> Mac Downloads)
+    // MARK: - Streaming Upload with Live Progress (Phone -> Mac Downloads)
 
     private nonisolated func streamUploadToDownloads(
         filename: String,
@@ -337,6 +523,14 @@ final class LocalDropServer: ObservableObject {
             return
         }
 
+        let transferID = UUID().uuidString
+        let displayName = targetURL.lastPathComponent
+        Task { @MainActor [weak self] in
+            self?.activeTransfers.append(
+                ActiveDropTransfer(id: transferID, name: displayName, bytesReceived: 0, totalBytes: contentLength)
+            )
+        }
+
         var written: Int64 = 0
         if !bodyPrefix.isEmpty {
             let toWriteCount = contentLength > 0 ? min(Int64(bodyPrefix.count), contentLength) : Int64(bodyPrefix.count)
@@ -345,34 +539,38 @@ final class LocalDropServer: ObservableObject {
                 try handle.write(contentsOf: slice)
                 written += Int64(slice.count)
             } catch {
-                try? handle.close()
-                try? FileManager.default.removeItem(at: targetURL)
+                cleanupFailedUpload(transferID: transferID, handle: handle, targetURL: targetURL)
                 sendSimpleResponse(connection: connection, status: "500 Internal Server Error", contentType: "text/plain", body: Data("Write failed".utf8))
                 return
             }
         }
 
         if written >= contentLength {
-            finishUpload(handle: handle, targetURL: targetURL, size: written, connection: connection)
+            finishUpload(transferID: transferID, handle: handle, targetURL: targetURL, size: written, connection: connection)
             return
         }
 
         receiveUploadChunk(
+            transferID: transferID,
             connection: connection,
             handle: handle,
             targetURL: targetURL,
-            remaining: contentLength - written,
-            totalSize: contentLength
+            writtenSoFar: written,
+            totalSize: contentLength,
+            lastProgressPush: Date()
         )
     }
 
     private nonisolated func receiveUploadChunk(
+        transferID: String,
         connection: NWConnection,
         handle: FileHandle,
         targetURL: URL,
-        remaining: Int64,
-        totalSize: Int64
+        writtenSoFar: Int64,
+        totalSize: Int64,
+        lastProgressPush: Date
     ) {
+        let remaining = totalSize - writtenSoFar
         let maxChunk = Int(min(remaining, 131_072))
         connection.receive(minimumIncompleteLength: 1, maximumLength: maxChunk) { [weak self] data, _, isComplete, error in
             guard let self else {
@@ -381,45 +579,67 @@ final class LocalDropServer: ObservableObject {
                 return
             }
             if error != nil {
-                try? handle.close()
-                try? FileManager.default.removeItem(at: targetURL)
+                self.cleanupFailedUpload(transferID: transferID, handle: handle, targetURL: targetURL)
                 connection.cancel()
                 return
             }
 
-            var newRemaining = remaining
+            var updatedWritten = writtenSoFar
             if let data, !data.isEmpty {
                 let slice = data.prefix(Int(min(Int64(data.count), remaining)))
                 do {
                     try handle.write(contentsOf: slice)
-                    newRemaining -= Int64(slice.count)
+                    updatedWritten += Int64(slice.count)
                 } catch {
-                    try? handle.close()
-                    try? FileManager.default.removeItem(at: targetURL)
+                    self.cleanupFailedUpload(transferID: transferID, handle: handle, targetURL: targetURL)
                     self.sendSimpleResponse(connection: connection, status: "500 Internal Server Error", contentType: "text/plain", body: Data("Write failed".utf8))
                     return
                 }
             }
 
-            if newRemaining <= 0 {
-                self.finishUpload(handle: handle, targetURL: targetURL, size: totalSize, connection: connection)
+            let now = Date()
+            var nextPush = lastProgressPush
+            if now.timeIntervalSince(lastProgressPush) >= 0.08 {
+                nextPush = now
+                let snapshotWritten = updatedWritten
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.lastPhoneSeenAt = now
+                    if let idx = self.activeTransfers.firstIndex(where: { $0.id == transferID }) {
+                        self.activeTransfers[idx].bytesReceived = snapshotWritten
+                    }
+                }
+            }
+
+            if updatedWritten >= totalSize {
+                self.finishUpload(transferID: transferID, handle: handle, targetURL: targetURL, size: totalSize, connection: connection)
             } else if isComplete {
-                try? handle.close()
-                try? FileManager.default.removeItem(at: targetURL)
+                self.cleanupFailedUpload(transferID: transferID, handle: handle, targetURL: targetURL)
                 self.sendSimpleResponse(connection: connection, status: "400 Bad Request", contentType: "text/plain", body: Data("Incomplete upload".utf8))
             } else {
                 self.receiveUploadChunk(
+                    transferID: transferID,
                     connection: connection,
                     handle: handle,
                     targetURL: targetURL,
-                    remaining: newRemaining,
-                    totalSize: totalSize
+                    writtenSoFar: updatedWritten,
+                    totalSize: totalSize,
+                    lastProgressPush: nextPush
                 )
             }
         }
     }
 
+    private nonisolated func cleanupFailedUpload(transferID: String, handle: FileHandle, targetURL: URL) {
+        try? handle.close()
+        try? FileManager.default.removeItem(at: targetURL)
+        Task { @MainActor [weak self] in
+            self?.activeTransfers.removeAll { $0.id == transferID }
+        }
+    }
+
     private nonisolated func finishUpload(
+        transferID: String,
         handle: FileHandle,
         targetURL: URL,
         size: Int64,
@@ -427,9 +647,18 @@ final class LocalDropServer: ObservableObject {
     ) {
         try? handle.close()
         let savedName = targetURL.lastPathComponent
+        let ext = targetURL.pathExtension.lowercased()
+        let isImg = Self.imageExtensions.contains(ext)
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let record = ReceivedDropItem(name: savedName, savedURL: targetURL, size: size, receivedAt: Date())
+            self.activeTransfers.removeAll { $0.id == transferID }
+            let record = ReceivedDropItem(
+                name: savedName,
+                savedURL: targetURL,
+                size: size,
+                receivedAt: Date(),
+                isImage: isImg
+            )
             self.receivedItems.insert(record, at: 0)
         }
         let resp = (try? JSONSerialization.data(withJSONObject: ["ok": true, "savedAs": savedName])) ?? Data("{\"ok\":true}".utf8)
@@ -501,7 +730,22 @@ final class LocalDropServer: ObservableObject {
         })
     }
 
-    // MARK: - Helpers & Mobile Web UI
+    // MARK: - Helpers & LocalSend-Inspired Mobile Web UI
+
+    private nonisolated static func makeJPEGThumbnail(for url: URL, maxPixelSize: Int) -> Data? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) else { return nil }
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, "public.jpeg" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, cgImage, [kCGImageDestinationLossyCompressionQuality: 0.78] as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return out as Data
+    }
 
     private nonisolated static func sanitizeFilename(_ raw: String) -> String {
         let base = URL(fileURLWithPath: raw).lastPathComponent
@@ -562,192 +806,760 @@ final class LocalDropServer: ObservableObject {
         return false
     }
 
-    private nonisolated static func renderPhoneWebPage(token: String) -> String {
-        """
+    private nonisolated static func escapeHTML(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
+    private nonisolated static func renderPhoneWebPage(token: String, macName: String) -> String {
+        let safeMac = escapeHTML(macName)
+        return """
         <!DOCTYPE html>
         <html lang="en">
         <head>
         <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-        <title>Android File Transfer - Quick Wi-Fi Drop</title>
+        <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+        <meta name="theme-color" content="#FAF9F7" media="(prefers-color-scheme: light)">
+        <meta name="theme-color" content="#141519" media="(prefers-color-scheme: dark)">
+        <title>Send to \(safeMac)</title>
         <style>
           :root {
             --bg: #FAF9F7;
-            --card: #FFFFFF;
-            --border: #E4DFD7;
+            --surface: #FFFFFF;
+            --surface-2: #F3F0EA;
+            --border: #E5E0D8;
             --ink: #17181C;
-            --ink2: #555966;
+            --ink2: #5A5F6D;
+            --ink3: #838896;
             --accent: #D95D39;
+            --accent-press: #C14D2B;
             --accent-soft: #FCECE7;
             --teal: #1E7A5F;
             --teal-soft: #E5F4EF;
+            --danger: #C93535;
+            --danger-soft: #FDECEC;
           }
           @media (prefers-color-scheme: dark) {
             :root {
-              --bg: #17181C;
-              --card: #202228;
+              --bg: #141519;
+              --surface: #1E2027;
+              --surface-2: #262932;
               --border: #2E323D;
               --ink: #F3F4F6;
-              --ink2: #A5AAB8;
+              --ink2: #A6ABB8;
+              --ink3: #7A8090;
               --accent: #EE7754;
+              --accent-press: #DC6441;
               --accent-soft: rgba(238, 119, 84, 0.16);
               --teal: #3ECF9E;
               --teal-soft: rgba(62, 207, 158, 0.16);
+              --danger: #F26464;
+              --danger-soft: rgba(242, 100, 100, 0.16);
             }
           }
-          * { box-sizing: border-box; margin: 0; padding: 0; }
+
+          * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
           body {
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
             background: var(--bg);
             color: var(--ink);
-            padding: 20px 16px 40px;
+            min-height: 100dvh;
+            padding: 18px 16px calc(28px + env(safe-area-inset-bottom));
             max-width: 520px;
             margin: 0 auto;
+            -webkit-font-smoothing: antialiased;
           }
-          .header { margin-bottom: 18px; }
-          .badge {
-            display: inline-flex; align-items: center; gap: 6px;
-            padding: 5px 10px; border-radius: 99px;
-            background: var(--teal-soft); color: var(--teal);
-            font-size: 12px; font-weight: 700; margin-bottom: 8px;
+
+          /* Top Device Header (LocalSend clarity) */
+          .top-card {
+            display: flex;
+            align-items: center;
+            gap: 13px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 18px;
+            padding: 14px 16px;
+            margin-bottom: 16px;
           }
-          .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--teal); }
-          h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
-          .sub { font-size: 14px; color: var(--ink2); margin-top: 4px; line-height: 1.4; }
-          .card {
-            background: var(--card); border: 1px solid var(--border);
-            border-radius: 16px; padding: 18px; margin-bottom: 16px;
+
+          .mac-avatar {
+            width: 44px;
+            height: 44px;
+            border-radius: 13px;
+            background: var(--teal-soft);
+            color: var(--teal);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
           }
-          .card h2 { font-size: 16px; font-weight: 700; margin-bottom: 6px; }
-          .card p { font-size: 13.5px; color: var(--ink2); line-height: 1.4; margin-bottom: 14px; }
-          .btn-primary {
-            width: 100%; height: 50px; border: none; border-radius: 12px;
-            background: var(--accent); color: #FFFFFF;
-            font-size: 16px; font-weight: 700; cursor: pointer;
+
+          .top-meta { flex: 1; min-width: 0; }
+          .top-meta h1 {
+            font-size: 17px;
+            font-weight: 700;
+            letter-spacing: -0.015em;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
           }
-          .btn-primary:disabled { opacity: 0.6; }
-          .progress-wrap { margin-top: 14px; display: none; }
-          .progress-label { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
-          .track { height: 7px; border-radius: 99px; background: var(--border); overflow: hidden; }
-          .fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.15s ease; }
-          .status-ok {
-            margin-top: 12px; padding: 10px 12px; border-radius: 10px;
-            background: var(--teal-soft); color: var(--teal);
-            font-size: 13.5px; font-weight: 600; display: none;
+          .conn-row {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12.5px;
+            font-weight: 600;
+            color: var(--teal);
+            margin-top: 2px;
           }
-          .file-list { display: flex; flex-direction: column; gap: 8px; }
-          .file-row {
-            display: flex; align-items: center; justify-content: space-between; gap: 10px;
-            padding: 12px; border-radius: 11px; border: 1px solid var(--border);
+          .conn-row.offline { color: var(--danger); }
+          .pulse-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: currentColor;
           }
-          .file-name { font-size: 14px; font-weight: 600; word-break: break-word; }
-          .file-size { font-size: 12px; color: var(--ink2); margin-top: 2px; }
-          .btn-dl {
-            flex-shrink: 0; padding: 9px 14px; border-radius: 9px;
-            background: var(--accent-soft); color: var(--accent);
-            font-size: 13.5px; font-weight: 700; text-decoration: none;
+
+          /* Segmented Tabs (Send | From Mac) */
+          .tabs {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 4px;
+            background: var(--surface-2);
+            border: 1px solid var(--border);
+            border-radius: 13px;
+            padding: 4px;
+            margin-bottom: 16px;
           }
-          .empty { font-size: 13.5px; color: var(--ink2); padding: 6px 0; }
+
+          .tab-btn {
+            height: 40px;
+            border: none;
+            border-radius: 9.5px;
+            background: transparent;
+            color: var(--ink2);
+            font-size: 14.5px;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 7px;
+            cursor: pointer;
+            transition: background 150ms ease, color 150ms ease, transform 120ms ease;
+          }
+          .tab-btn.active {
+            background: var(--surface);
+            color: var(--ink);
+            box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+          }
+          .tab-badge {
+            min-width: 20px;
+            height: 20px;
+            padding: 0 6px;
+            border-radius: 99px;
+            background: var(--accent);
+            color: #FFF;
+            font-size: 11.5px;
+            font-weight: 700;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            font-variant-numeric: tabular-nums;
+          }
+          .tab-badge.show { display: inline-flex; }
+
+          /* Primary Action Cards */
+          .action-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 11px;
+            margin-bottom: 16px;
+          }
+
+          .pick-card {
+            border: 1px solid var(--border);
+            border-radius: 18px;
+            padding: 18px 15px;
+            background: var(--surface);
+            color: var(--ink);
+            text-align: left;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            cursor: pointer;
+            transition: transform 120ms ease, border-color 140ms ease;
+          }
+          .pick-card:active { transform: scale(0.97); }
+          .pick-card.primary {
+            background: var(--accent);
+            border-color: var(--accent);
+            color: #FFFFFF;
+          }
+          .pick-icon {
+            width: 42px;
+            height: 42px;
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(255,255,255,0.20);
+            color: #FFFFFF;
+          }
+          .pick-card:not(.primary) .pick-icon {
+            background: var(--accent-soft);
+            color: var(--accent);
+          }
+          .pick-title { font-size: 15.5px; font-weight: 700; line-height: 1.2; }
+          .pick-sub { font-size: 12px; opacity: 0.84; line-height: 1.3; margin-top: 3px; }
+          .pick-card:not(.primary) .pick-sub { color: var(--ink2); opacity: 1; }
+
+          /* Section Card */
+          .section-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 18px;
+            padding: 16px;
+            margin-bottom: 14px;
+          }
+
+          .section-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 12px;
+          }
+          .section-head h2 { font-size: 14.5px; font-weight: 700; }
+          .section-head .meta { font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+
+          .queue-list { display: flex; flex-direction: column; gap: 10px; }
+
+          .item-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 10px;
+            border-radius: 13px;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            animation: rowIn 190ms cubic-bezier(0.2, 0, 0, 1);
+          }
+          @keyframes rowIn {
+            from { opacity: 0; transform: translateY(6px); }
+            to { opacity: 1; transform: translateY(0); }
+          }
+
+          .thumb {
+            width: 48px;
+            height: 48px;
+            border-radius: 10px;
+            object-fit: cover;
+            background: var(--accent-soft);
+            color: var(--accent);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 11px;
+            font-weight: 800;
+            flex-shrink: 0;
+            overflow: hidden;
+          }
+          .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+          .item-info { flex: 1; min-width: 0; }
+          .item-name {
+            font-size: 14px;
+            font-weight: 600;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .item-sub {
+            font-size: 12px;
+            color: var(--ink2);
+            margin-top: 2px;
+            font-variant-numeric: tabular-nums;
+          }
+          .item-sub.ok { color: var(--teal); font-weight: 600; }
+          .item-sub.err { color: var(--danger); font-weight: 600; }
+
+          .bar-track {
+            height: 5px;
+            border-radius: 99px;
+            background: var(--border);
+            overflow: hidden;
+            margin-top: 6px;
+          }
+          .bar-fill {
+            height: 100%;
+            width: 0%;
+            background: var(--accent);
+            border-radius: 99px;
+            transition: width 100ms linear;
+          }
+
+          .status-badge {
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+          }
+          .status-badge.done { background: var(--teal-soft); color: var(--teal); }
+          .status-badge.err { background: var(--danger-soft); color: var(--danger); }
+
+          .btn-save {
+            height: 36px;
+            padding: 0 14px;
+            border-radius: 10px;
+            border: none;
+            background: var(--accent);
+            color: #FFFFFF;
+            font-size: 13.5px;
+            font-weight: 700;
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            flex-shrink: 0;
+            cursor: pointer;
+          }
+          .btn-save.saved {
+            background: var(--teal-soft);
+            color: var(--teal);
+          }
+
+          .btn-ghost {
+            height: 30px;
+            padding: 0 10px;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+            background: var(--surface-2);
+            color: var(--ink);
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+          }
+
+          .empty-box {
+            text-align: center;
+            padding: 26px 14px;
+            color: var(--ink2);
+          }
+          .empty-icon {
+            width: 48px;
+            height: 48px;
+            border-radius: 50%;
+            background: var(--surface-2);
+            color: var(--ink3);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: 10px;
+          }
+          .empty-box h3 { font-size: 15px; font-weight: 700; color: var(--ink); margin-bottom: 4px; }
+          .empty-box p { font-size: 13px; line-height: 1.4; }
+
+          .privacy-note {
+            text-align: center;
+            font-size: 12px;
+            color: var(--ink3);
+            margin-top: 8px;
+          }
+
+          .panel { display: none; }
+          .panel.active { display: block; }
         </style>
         </head>
         <body>
-          <div class="header">
-            <div class="badge"><span class="dot"></span>Connected on local Wi-Fi</div>
-            <h1>Send &amp; Receive with Mac</h1>
-            <div class="sub">Files travel directly over your Wi-Fi and never leave your home network.</div>
+          <div class="top-card">
+            <div class="mac-avatar">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="4" width="20" height="14" rx="2"/>
+                <path d="M2 20h20"/>
+              </svg>
+            </div>
+            <div class="top-meta">
+              <h1 id="macTitle">\(safeMac)</h1>
+              <div id="connRow" class="conn-row">
+                <span class="pulse-dot"></span>
+                <span id="connLabel">Connected on local Wi-Fi</span>
+              </div>
+            </div>
           </div>
 
-          <div class="card">
-            <h2>Send to your Mac</h2>
-            <p>Pick photos, videos, or documents from your phone. They save straight into your Mac Downloads folder.</p>
-            <input id="picker" type="file" multiple style="display:none">
-            <button id="sendBtn" class="btn-primary" onclick="document.getElementById('picker').click()">
-              Choose Photos or Files
+          <div class="tabs" role="tablist">
+            <button id="tabSend" class="tab-btn active" onclick="switchTab('send')">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M12 19V5m0 0l-5 5m5-5l5 5"/></svg>
+              Send to Mac
             </button>
-            <div id="progWrap" class="progress-wrap">
-              <div id="progLabel" class="progress-label">Sending...</div>
-              <div class="track"><div id="progFill" class="fill"></div></div>
-            </div>
-            <div id="okBox" class="status-ok"></div>
+            <button id="tabReceive" class="tab-btn" onclick="switchTab('receive')">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M12 5v14m0 0l-5-5m5 5l5-5"/></svg>
+              From Mac
+              <span id="fromMacBadge" class="tab-badge">0</span>
+            </button>
           </div>
 
-          <div class="card">
-            <h2>Files from your Mac</h2>
-            <div id="macFiles" class="file-list">
-              <div class="empty">No files shared from your Mac yet.</div>
+          <!-- SEND PANEL -->
+          <div id="panelSend" class="panel active">
+            <input id="mediaPicker" type="file" accept="image/*,video/*" multiple style="display:none">
+            <input id="anyPicker" type="file" multiple style="display:none">
+
+            <div class="action-grid">
+              <button class="pick-card primary" onclick="document.getElementById('mediaPicker').click()">
+                <div class="pick-icon">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+                </div>
+                <div>
+                  <div class="pick-title">Photos &amp; Videos</div>
+                  <div class="pick-sub">Opens your gallery directly</div>
+                </div>
+              </button>
+
+              <button class="pick-card" onclick="document.getElementById('anyPicker').click()">
+                <div class="pick-icon">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+                </div>
+                <div>
+                  <div class="pick-title">Files &amp; Docs</div>
+                  <div class="pick-sub">PDFs, music, or any file</div>
+                </div>
+              </button>
+            </div>
+
+            <div id="queueCard" class="section-card" style="display:none">
+              <div class="section-head">
+                <h2 id="queueTitle">Transfers</h2>
+                <button id="clearQueueBtn" class="btn-ghost" onclick="clearFinished()" style="display:none">Clear</button>
+              </div>
+              <div id="queueList" class="queue-list"></div>
+            </div>
+
+            <div id="sendEmptyHint" class="section-card">
+              <div class="empty-box">
+                <div class="empty-icon">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19V5m0 0l-5 5m5-5l5 5"/></svg>
+                </div>
+                <h3>Ready to send</h3>
+                <p>Tap Photos &amp; Videos above. Everything saves straight into your Mac's Downloads folder at full quality.</p>
+              </div>
             </div>
           </div>
+
+          <!-- RECEIVE PANEL -->
+          <div id="panelReceive" class="panel">
+            <div class="section-card">
+              <div class="section-head">
+                <h2>Ready from \(safeMac)</h2>
+                <button id="saveAllBtn" class="btn-ghost" onclick="saveAllFromMac()" style="display:none">Save All</button>
+              </div>
+              <div id="macFiles" class="queue-list">
+                <div class="empty-box">
+                  <div class="empty-icon">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14m0 0l-5-5m5 5l5-5"/></svg>
+                  </div>
+                  <h3>Waiting for files from Mac</h3>
+                  <p>Drag files onto the Android File Transfer window on your Mac and they will appear here automatically.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="privacy-note">Direct Wi-Fi transfer. Nothing is uploaded to the internet.</div>
 
           <script>
             const TOKEN = "\(token)";
-            const picker = document.getElementById("picker");
-            const sendBtn = document.getElementById("sendBtn");
-            const progWrap = document.getElementById("progWrap");
-            const progLabel = document.getElementById("progLabel");
-            const progFill = document.getElementById("progFill");
-            const okBox = document.getElementById("okBox");
+            let currentTab = "send";
+            let uploadQueue = [];
+            let isUploading = false;
+            let latestMacFiles = [];
+            let savedMacIDs = new Set();
 
-            picker.addEventListener("change", async () => {
-              const files = Array.from(picker.files || []);
-              if (!files.length) return;
-              sendBtn.disabled = true;
-              okBox.style.display = "none";
-              progWrap.style.display = "block";
-              let done = 0;
-
-              for (const f of files) {
-                await new Promise((resolve, reject) => {
-                  const xhr = new XMLHttpRequest();
-                  xhr.open("POST", "/api/upload?t=" + encodeURIComponent(TOKEN) + "&name=" + encodeURIComponent(f.name));
-                  xhr.upload.onprogress = (e) => {
-                    if (e.lengthComputable) {
-                      const pct = Math.round((e.loaded / e.total) * 100);
-                      progLabel.textContent = "Sending " + (done + 1) + " of " + files.length + ": " + f.name + " (" + pct + "%)";
-                      progFill.style.width = pct + "%";
-                    }
-                  };
-                  xhr.onload = () => (xhr.status >= 200 && xhr.status < 300) ? resolve() : reject(new Error("Upload failed"));
-                  xhr.onerror = () => reject(new Error("Network error"));
-                  xhr.send(f);
-                }).catch((err) => {
-                  progLabel.textContent = "Could not send " + f.name + ": " + err.message;
-                });
-                done += 1;
-              }
-
-              progWrap.style.display = "none";
-              okBox.textContent = "Saved " + done + (done === 1 ? " file" : " files") + " to your Mac Downloads folder.";
-              okBox.style.display = "block";
-              sendBtn.disabled = false;
-              picker.value = "";
-            });
-
-            async function refreshMacFiles() {
-              try {
-                const res = await fetch("/api/files?t=" + encodeURIComponent(TOKEN));
-                if (!res.ok) return;
-                const data = await res.json();
-                const list = document.getElementById("macFiles");
-                if (!data.files || data.files.length === 0) {
-                  list.innerHTML = '<div class="empty">Drop files on your Mac window to download them here.</div>';
-                  return;
-                }
-                list.innerHTML = data.files.map((item) =>
-                  '<div class="file-row">' +
-                    '<div><div class="file-name"></div><div class="file-size"></div></div>' +
-                    '<a class="btn-dl" href="/api/download/' + encodeURIComponent(item.id) + '?t=' + encodeURIComponent(TOKEN) + '">Download</a>' +
-                  '</div>'
-                ).join("");
-                const rows = list.querySelectorAll(".file-row");
-                data.files.forEach((item, idx) => {
-                  rows[idx].querySelector(".file-name").textContent = item.name;
-                  rows[idx].querySelector(".file-size").textContent = item.formattedSize;
-                });
-              } catch (_) {}
+            function switchTab(tab) {
+              currentTab = tab;
+              document.getElementById("tabSend").classList.toggle("active", tab === "send");
+              document.getElementById("tabReceive").classList.toggle("active", tab === "receive");
+              document.getElementById("panelSend").classList.toggle("active", tab === "send");
+              document.getElementById("panelReceive").classList.toggle("active", tab === "receive");
             }
 
-            refreshMacFiles();
-            setInterval(refreshMacFiles, 2500);
+            function fmtSize(bytes) {
+              if (!bytes || bytes < 1024) return (bytes || 0) + " B";
+              const units = ["KB", "MB", "GB"];
+              let v = bytes / 1024, i = 0;
+              while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+              return v.toFixed(v >= 10 ? 1 : 2) + " " + units[i];
+            }
+
+            function extOf(name) {
+              const idx = name.lastIndexOf(".");
+              if (idx < 0) return "FILE";
+              let e = name.slice(idx + 1).toUpperCase();
+              if (e === "JPEG") e = "JPG";
+              return e.slice(0, 4);
+            }
+
+            function enqueueFiles(fileList) {
+              const files = Array.from(fileList || []);
+              if (!files.length) return;
+              document.getElementById("sendEmptyHint").style.display = "none";
+              document.getElementById("queueCard").style.display = "block";
+
+              for (const file of files) {
+                const isImg = file.type && file.type.startsWith("image/");
+                const item = {
+                  id: "u_" + Math.random().toString(36).slice(2, 9),
+                  file,
+                  name: file.name,
+                  size: file.size,
+                  previewURL: isImg ? URL.createObjectURL(file) : null,
+                  status: "queued",
+                  pct: 0,
+                  error: null
+                };
+                uploadQueue.unshift(item);
+                prependQueueRow(item);
+              }
+              updateQueueHeader();
+              processUploadQueue();
+            }
+
+            function prependQueueRow(item) {
+              const list = document.getElementById("queueList");
+              const row = document.createElement("div");
+              row.className = "item-row";
+              row.id = item.id;
+
+              const thumb = document.createElement("div");
+              thumb.className = "thumb";
+              if (item.previewURL) {
+                const img = document.createElement("img");
+                img.src = item.previewURL;
+                thumb.appendChild(img);
+              } else {
+                thumb.textContent = extOf(item.name);
+              }
+
+              const info = document.createElement("div");
+              info.className = "item-info";
+              const nameEl = document.createElement("div");
+              nameEl.className = "item-name";
+              nameEl.textContent = item.name;
+              const subEl = document.createElement("div");
+              subEl.className = "item-sub";
+              subEl.textContent = fmtSize(item.size) + " - Waiting...";
+              const track = document.createElement("div");
+              track.className = "bar-track";
+              const fill = document.createElement("div");
+              fill.className = "bar-fill";
+              track.appendChild(fill);
+              info.append(nameEl, subEl, track);
+
+              const badge = document.createElement("div");
+              badge.className = "status-badge";
+
+              row.append(thumb, info, badge);
+              list.prepend(row);
+            }
+
+            function updateQueueHeader() {
+              const done = uploadQueue.filter((x) => x.status === "done").length;
+              const active = uploadQueue.filter((x) => x.status === "sending" || x.status === "queued").length;
+              const title = document.getElementById("queueTitle");
+              if (active > 0) {
+                title.textContent = "Sending to Mac (" + done + " of " + uploadQueue.length + " done)";
+              } else {
+                title.textContent = "Saved to Mac Downloads (" + done + ")";
+              }
+              document.getElementById("clearQueueBtn").style.display = (active === 0 && uploadQueue.length > 0) ? "inline-block" : "none";
+            }
+
+            function clearFinished() {
+              uploadQueue.forEach((x) => { if (x.previewURL) URL.revokeObjectURL(x.previewURL); });
+              uploadQueue = [];
+              document.getElementById("queueList").innerHTML = "";
+              document.getElementById("queueCard").style.display = "none";
+              document.getElementById("sendEmptyHint").style.display = "block";
+            }
+
+            async function processUploadQueue() {
+              if (isUploading) return;
+              isUploading = true;
+              while (true) {
+                const next = [...uploadQueue].reverse().find((x) => x.status === "queued");
+                if (!next) break;
+                next.status = "sending";
+                updateQueueHeader();
+                await uploadOne(next);
+                updateQueueHeader();
+              }
+              isUploading = false;
+            }
+
+            function uploadOne(item) {
+              return new Promise((resolve) => {
+                const row = document.getElementById(item.id);
+                const sub = row.querySelector(".item-sub");
+                const fill = row.querySelector(".bar-fill");
+                const track = row.querySelector(".bar-track");
+                const badge = row.querySelector(".status-badge");
+                const startedAt = Date.now();
+
+                const xhr = new XMLHttpRequest();
+                xhr.open("POST", "/api/upload?t=" + encodeURIComponent(TOKEN) + "&name=" + encodeURIComponent(item.name));
+                xhr.upload.onprogress = (e) => {
+                  if (e.lengthComputable && e.total > 0) {
+                    const pct = Math.min(100, Math.round((e.loaded / e.total) * 100));
+                    const secs = Math.max((Date.now() - startedAt) / 1000, 0.1);
+                    const mbps = (e.loaded / 1048576) / secs;
+                    fill.style.width = pct + "%";
+                    sub.textContent = pct + "% - " + fmtSize(item.size) + (mbps >= 0.5 ? " (" + mbps.toFixed(1) + " MB/s)" : "");
+                  }
+                };
+                xhr.onload = () => {
+                  track.style.display = "none";
+                  if (xhr.status >= 200 && xhr.status < 300) {
+                    item.status = "done";
+                    sub.className = "item-sub ok";
+                    sub.textContent = "Saved to Downloads - " + fmtSize(item.size);
+                    badge.className = "status-badge done";
+                    badge.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>';
+                  } else {
+                    item.status = "error";
+                    sub.className = "item-sub err";
+                    sub.textContent = "Could not send. Try again.";
+                    badge.className = "status-badge err";
+                    badge.textContent = "!";
+                  }
+                  resolve();
+                };
+                xhr.onerror = () => {
+                  track.style.display = "none";
+                  item.status = "error";
+                  sub.className = "item-sub err";
+                  sub.textContent = "Lost Wi-Fi connection.";
+                  badge.className = "status-badge err";
+                  badge.textContent = "!";
+                  resolve();
+                };
+                xhr.send(item.file);
+              });
+            }
+
+            document.getElementById("mediaPicker").addEventListener("change", (e) => {
+              enqueueFiles(e.target.files);
+              e.target.value = "";
+            });
+            document.getElementById("anyPicker").addEventListener("change", (e) => {
+              enqueueFiles(e.target.files);
+              e.target.value = "";
+            });
+
+            function renderMacFiles(files) {
+              const badge = document.getElementById("fromMacBadge");
+              const saveAllBtn = document.getElementById("saveAllBtn");
+              badge.textContent = files.length;
+              badge.classList.toggle("show", files.length > 0);
+              saveAllBtn.style.display = files.length > 1 ? "inline-block" : "none";
+
+              const container = document.getElementById("macFiles");
+              if (!files.length) {
+                container.innerHTML =
+                  '<div class="empty-box">' +
+                    '<div class="empty-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14m0 0l-5-5m5 5l5-5"/></svg></div>' +
+                    '<h3>Waiting for files from Mac</h3>' +
+                    '<p>Drag files onto the Android File Transfer window on your Mac and they will appear here automatically.</p>' +
+                  '</div>';
+                return;
+              }
+
+              container.innerHTML = "";
+              for (const item of files) {
+                const row = document.createElement("div");
+                row.className = "item-row";
+
+                const thumb = document.createElement("div");
+                thumb.className = "thumb";
+                if (item.isImage) {
+                  const img = document.createElement("img");
+                  img.src = "/api/thumb/" + encodeURIComponent(item.id) + "?t=" + encodeURIComponent(TOKEN);
+                  img.alt = "";
+                  thumb.appendChild(img);
+                } else {
+                  thumb.textContent = item.ext || "FILE";
+                }
+
+                const info = document.createElement("div");
+                info.className = "item-info";
+                const nameEl = document.createElement("div");
+                nameEl.className = "item-name";
+                nameEl.textContent = item.name;
+                const subEl = document.createElement("div");
+                subEl.className = "item-sub";
+                subEl.textContent = item.formattedSize;
+                info.append(nameEl, subEl);
+
+                const isSaved = savedMacIDs.has(item.id);
+                const btn = document.createElement("a");
+                btn.className = "btn-save" + (isSaved ? " saved" : "");
+                btn.href = "/api/download/" + encodeURIComponent(item.id) + "?t=" + encodeURIComponent(TOKEN);
+                btn.textContent = isSaved ? "Saved" : "Save";
+                btn.addEventListener("click", () => {
+                  savedMacIDs.add(item.id);
+                  btn.className = "btn-save saved";
+                  btn.textContent = "Saved";
+                });
+
+                row.append(thumb, info, btn);
+                container.appendChild(row);
+              }
+            }
+
+            function saveAllFromMac() {
+              latestMacFiles.forEach((item, idx) => {
+                setTimeout(() => {
+                  const a = document.createElement("a");
+                  a.href = "/api/download/" + encodeURIComponent(item.id) + "?t=" + encodeURIComponent(TOKEN);
+                  a.download = item.name;
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  savedMacIDs.add(item.id);
+                }, idx * 350);
+              });
+              setTimeout(() => renderMacFiles(latestMacFiles), latestMacFiles.length * 350 + 100);
+            }
+
+            let lastSignature = "";
+            async function pollMac() {
+              const connRow = document.getElementById("connRow");
+              const connLabel = document.getElementById("connLabel");
+              try {
+                const res = await fetch("/api/files?t=" + encodeURIComponent(TOKEN), { cache: "no-store" });
+                if (!res.ok) throw new Error("status " + res.status);
+                const data = await res.json();
+                connRow.classList.remove("offline");
+                connLabel.textContent = "Connected on local Wi-Fi";
+                const files = data.files || [];
+                const sig = files.map((f) => f.id + ":" + f.size).join("|");
+                if (sig !== lastSignature) {
+                  lastSignature = sig;
+                  latestMacFiles = files;
+                  renderMacFiles(files);
+                }
+              } catch (_) {
+                connRow.classList.add("offline");
+                connLabel.textContent = "Reconnecting to Mac...";
+              }
+            }
+
+            pollMac();
+            setInterval(pollMac, 1500);
           </script>
         </body>
         </html>
