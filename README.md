@@ -1,171 +1,146 @@
-# Android-File-Transfer-Mac
+# Android File Transfer for Mac
 
-> A modern, user-friendly desktop file manager for Android devices on macOS
+A native macOS app for moving photos, videos, documents, and folders between your Android phone and your Mac over USB.
 
-## Why I Built This
+No cloud uploads, no Python setup, no Homebrew ADB install, and no developer jargon. ADB is bundled directly inside the app.
 
-I found myself constantly uploading files to cloud storage and then re-downloading them to my Android phone - a process that was both time-consuming and inefficient. Whether it was transferring photos, documents, or large media files, the cloud storage workflow added unnecessary steps and wasted bandwidth.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/camera-grid-dark.png">
+  <img src="docs/screenshots/camera-grid-light.png" alt="Android File Transfer for Mac showing Camera and Photos grid view" width="100%">
+</picture>
 
-**With this tool, you can utilize ADB commands through a user-friendly graphical interface, making file transfers between macOS and Android devices seamless and efficient.** No more cloud uploads, no more waiting - just direct, fast file transfers.
+## What Changed in v2 (For Existing Users)
+
+This project was originally a Python/PyQt6 script (`android_file_manager_pyqt6.py`) that required installing Homebrew, `android-platform-tools`, and Python dependencies in Terminal.
+
+v2 replaces that script with a **native macOS SwiftUI app** that bundles Google's official `adb` binary inside the `.app`:
+
+- **No Terminal or Homebrew needed**: Download the `.dmg`, drag to Applications, and plug in your phone.
+- **Friendly phone folders**: Opens directly to Camera & Photos instead of raw Android root paths or Unix permissions.
+- **Real photo thumbnails and in-app preview**: Browse photos in a Grid or List, press Spacebar to preview photos, videos, audio, and PDFs, and save straight to your Mac.
+- **Safety prompts**: Every delete, folder erase, phone file overwrite, and APK install asks for confirmation first.
+
+Looking for the older Python/PyQt6 version? It is preserved in git history under the `v1-pyqt6` tag:
+
+```bash
+git checkout v1-pyqt6
+```
+
+## Install on Mac (Recommended)
+
+1. Download **Android-File-Transfer.dmg** from the [Releases page](https://github.com/civarry/Android-File-Transfer-Mac/releases/latest).
+2. Open the `.dmg` and drag **Android File Transfer.app** into your **Applications** folder.
+3. Open **Android File Transfer** and plug in your Android phone with a USB data cable.
+
+### First Launch on macOS
+
+Because this free open-source app is not Apple-notarized yet, macOS may show a security prompt the first time you open it:
+
+1. Open **Applications**, **right-click** (or Control-click) **Android File Transfer**, and choose **Open**.
+2. If macOS still blocks it (on macOS Sequoia), open **System Settings > Privacy & Security**, scroll down, and click **Open Anyway**.
+
+<details>
+<summary>Optional Terminal fallback (if macOS reports the downloaded app is damaged)</summary>
+
+```bash
+xattr -cr "/Applications/Android File Transfer.app"
+```
+
+</details>
+
+## One-Time Android Phone Setup
+
+Android requires turning on USB Debugging once so your Mac can browse your phone over USB:
+
+1. Open **Settings** on your phone and tap **About Phone**.
+2. Tap **Build Number** 7 times until your phone says Developer Options is turned on.
+3. Open **Settings > System > Developer Options** and turn on **USB Debugging**.
+4. Plug your phone into your Mac with a data-capable USB cable, unlock your phone, and tap **Allow** on the prompt (check "Always allow from this computer" so you only tap it once).
+
+The app walks you through this automatically if your phone is unplugged or waiting for permission:
+
+<img src="docs/screenshots/connect-helper-light.png" alt="Guided connection helper prompting the user to tap Allow on their Android phone" width="760">
 
 ## Features
 
-✨ **Easy File Transfers**
-- 📤 Upload files and folders from Mac to Android
-- 📥 Download files and folders from Android to Mac
-- 🚀 Direct transfer via ADB (no cloud required)
+- **Real Photo Thumbnails + Grid and List Views**: `Camera & Photos` and `Pictures & Screenshots` open in a visual Grid view with fast USB thumbnails. `Downloads`, `Documents`, `Videos & Movies`, `Music & Audio`, and `All Phone Storage` open in a clean List view, and you can switch views anytime.
+- **Instant In-App Preview**: Click **Preview**, double-click a file, or press **Spacebar** to view full-resolution photos (with zoom), videos, audio, PDFs, and documents without leaving the app. Step through files with Left and Right arrow keys, open in Preview or QuickTime, or click **Save to Mac**.
+- **One-Click Save & Multi-Select**: Click **Save to Mac** on any file to save straight into `~/Downloads` (automatically numbering duplicates so nothing on your Mac is overwritten), or select multiple items using checkboxes, **Cmd+A**, or **Select All** in the bottom bar and save to Downloads or any chosen folder with a **Show in Finder** button.
+- **Send to Phone & Drag-and-Drop**: Drag files or folders from Finder anywhere into the window, or click **Send to Phone**. If a file with the same name already exists in that phone folder, you can choose **Keep Both** or **Replace on Phone**.
+- **Delete Confirmations & Storage Guardrails**: Deleting files or folders always asks for confirmation (with stronger warnings on main Android folders like `DCIM` or `Download` and a hard block against deleting storage roots).
+- **Apps & APK Tools**: Tucked cleanly in the sidebar footer for power users who want to search user-installed apps, install an `.apk` from their Mac (with confirmation), or export an installed app's APK (including split APKs).
+- **Light and Dark Mode**: Follows your macOS appearance automatically.
 
-📱 **Device Management**
-- 🔌 Auto-detect connected Android devices
-- 🔄 Support for multiple devices
-- 📱 Install APK files directly
+<img src="docs/screenshots/preview-modal-dark.png" alt="In-app full photo preview modal with zoom and Save to Mac button" width="760">
 
-📂 **Full File Management**
-- 📁 Browse Android file system with intuitive UI
-- 🗑️ Delete files and folders
-- 🔍 Navigate through directories easily
-- 📊 View file sizes and permissions
+## Keyboard Shortcuts
 
-💻 **User Interface**
-- 🎨 Clean, modern PyQt6 interface
-- ⚡ Fast and responsive
-- 🖱️ Right-click context menus
+- `Spacebar`: Preview the selected file (press `Spacebar` or `Escape` to close)
+- `Left` / `Right Arrow`: Step through files inside Preview
+- `Cmd+A`: Select all items in the current folder
+- `Cmd+Shift+D` or `Escape`: Clear selection
+- `Cmd+U`: Send files or folders to your phone
+- `Cmd+Shift+N`: Create a new folder
+- `Cmd+R`: Refresh the current folder
+- `Cmd+Shift+.`: Show or hide hidden files (dotfiles)
+- `Cmd+Shift+G`: Go to a custom Android storage path
+- `Cmd+Shift+A`: Open Apps & APK Tools
 
-## Screenshots
+## Build from Source
 
-<img width="1209" height="833" alt="image" src="https://github.com/user-attachments/assets/8f224e6d-faf8-44e9-8c5c-1e97b5c58cf7" />
-<img width="1205" height="836" alt="image" src="https://github.com/user-attachments/assets/247a7bac-d7ab-4c6d-ab85-96142f11e99e" />
+Requires macOS 13.0+ and Xcode Command Line Tools (`xcode-select --install`).
 
-## Requirements
-
-- **macOS** (tested on macOS 10.15+)
-- **Python 3.8+**
-- **ADB (Android Debug Bridge)** - Install via:
-  ```bash
-  brew install android-platform-tools
-  ```
-- **Android device** with USB debugging enabled
-
-## Installation
-
-### 1. Clone the repository
 ```bash
-git clone https://github.com/yourusername/adb-file-manager-macos.git
-cd adb-file-manager-macos
+git clone https://github.com/civarry/Android-File-Transfer-Mac.git
+cd Android-File-Transfer-Mac
+./build.sh
 ```
 
-### 2. Create a virtual environment
+`./build.sh` downloads Google's official macOS `adb` binary (if not already present), compiles the SwiftUI app in release mode, generates `AppIcon.icns`, and creates:
+
+- `.build/release/Android File Transfer.app` (self-contained Mac app with `adb` bundled inside)
+- `.build/release/Android-File-Transfer.dmg` (drag-to-Applications installer)
+
+Launch directly with:
+
 ```bash
-python3 -m venv venv
-source venv/bin/activate
+open ".build/release/Android File Transfer.app"
 ```
 
-### 3. Install dependencies
-```bash
-pip install -r requirements.txt
-```
+## Troubleshooting
 
-### 4. Enable USB Debugging on your Android device
-1. Go to **Settings** → **About Phone**
-2. Tap **Build Number** 7 times to enable Developer Options
-3. Go to **Settings** → **Developer Options**
-4. Enable **USB Debugging**
-
-### 5. Connect your device and verify ADB
-```bash
-adb devices
-```
-
-You should see your device listed. If prompted on your phone, allow USB debugging.
-
-## Usage
-
-### Run the PyQt6 version (Recommended)
-```bash
-python android_file_manager_pyqt6.py
-```
-
-### Basic Operations
-
-1. **Connect Device**: Select your device from the dropdown
-2. **Browse Files**: Double-click folders to navigate
-3. **Upload Files**: Click "Upload File" or "Upload Folder" button
-4. **Download Files**: Right-click on any file/folder and select "Download"
-5. **Delete Files**: Right-click and select "Delete"
-6. **Install APK**: Click "Install APK" button and select an APK file
-
-## How It Works
-
-This application uses ADB (Android Debug Bridge) commands under the hood, but wraps them in an intuitive graphical interface. No need to remember complex command-line syntax - just click and viola!
-
-**Key technologies:**
-- **PyQt6**: Modern Python GUI framework
-- **ADB**: Android Debug Bridge for device communication
-- **Python subprocess**: Execute ADB commands
-
-## File Transfer Speed
-
-Transfer speeds depend on:
-- USB connection type (USB 2.0 vs USB 3.0)
-- Cable quality
-- File size and type
-
-Typical speeds: **10-40 MB/s** via USB 3.0
-
-## Common Issues & Solutions
-
-### Device not showing up?
-- Ensure USB debugging is enabled
-- Try a different USB cable
-- Run `adb kill-server` and `adb start-server`
-- Check that ADB is installed: `adb --version`
-
-### Permission denied errors?
-- Grant file access permissions on your Android device
-- Some system folders require root access
-
-### "Command not found" error?
-- Install ADB: `brew install android-platform-tools`
-- Make sure ADB is in your PATH
+- **Phone plugged in, but not showing up**: Make sure USB Debugging is turned on in Developer Options and try a different USB cable (some charging cables do not carry data). Unlock your phone screen and tap **Allow** if prompted.
+- **Mac says the app cannot be verified**: Right-click `Android File Transfer.app` in Applications and click **Open**, or allow it in **System Settings > Privacy & Security**.
+- **Want to browse system or hidden folders**: Press `Cmd+Shift+.` to show dotfiles, or `Cmd+Shift+G` to jump to any Android path.
 
 ## Project Structure
 
+```text
+Android-File-Transfer-Mac/
+├── Package.swift
+├── build.sh
+├── README.md
+├── docs/screenshots/
+├── scripts/
+│   └── generate_icon.swift
+└── Sources/AndroidFileManager/
+    ├── App.swift
+    ├── Core/
+    │   ├── ADBManager.swift
+    │   ├── DeviceModels.swift
+    │   └── ThumbnailLoader.swift
+    ├── UI/
+    │   ├── AppManagerView.swift
+    │   ├── ConnectionHelperView.swift
+    │   ├── FileBrowserView.swift
+    │   ├── FilePreviewModal.swift
+    │   ├── MainView.swift
+    │   ├── SidebarView.swift
+    │   └── ThemeTokens.swift
+    └── Resources/
+        └── adb              # Auto-downloaded by build.sh (gitignored)
 ```
-adb-filemanager/
-├── android_file_manager_pyqt6.py  # Main PyQt6 application
-├── requirements.txt                # Python dependencies
-├── README.md                       # This file
-└── .gitignore                      # Git ignore rules
-```
-
-## Dependencies
-
-- **PyQt6** - Modern Qt bindings for Python
-
-See `requirements.txt` for complete list.
-
-## Contributing
-
-Contributions are welcome! Feel free to:
-- 🐛 Report bugs
-- 💡 Suggest new features
-- 🔧 Submit pull requests
-- 📖 Improve documentation
 
 ## License
 
-MIT License - feel free to use this project for personal or commercial purposes.
-
-## Acknowledgments
-
-Built with ❤️ to solve a real problem: making Android file transfers on macOS painless and efficient.
-
-## Support
-
-If you find this tool useful, please ⭐ star this repository!
-
-For issues or questions, please [open an issue](https://github.com/yourusername/adb-file-manager-macos/issues).
-
----
-
-**Keywords**: Android file manager, macOS, ADB, file transfer, Android to Mac, USB file transfer, Android file browser, ADB GUI, Android file explorer, Mac Android manager
+MIT License.

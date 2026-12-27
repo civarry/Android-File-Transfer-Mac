@@ -1,3 +1,7 @@
-venv
-storage
-__pycache__
+.build/
+.swiftpm/
+*.xcodeproj
+*.xcworkspace
+.DS_Store
+platform-tools.zip
+Sources/AndroidFileManager/Resources/adb
