@@ -599,28 +599,34 @@ struct ConnectionHelperView: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        MaterialIcon(option == .singlePhone ? .smartphone : .group, size: compact ? 13 : 14)
+                        if !compact {
+                            MaterialIcon(option == .singlePhone ? .smartphone : .group, size: 14)
+                        }
                         Text(option.rawValue)
-                            .font(.system(size: compact ? 11 : 11.5, weight: isSelected ? .semibold : .medium))
+                            .font(.system(size: compact ? 11.5 : 11.5, weight: isSelected ? .semibold : .medium))
                             .lineLimit(1)
                             .fixedSize()
                     }
-                    .foregroundColor(isSelected ? WarmTheme.teal : WarmTheme.inkSecondary)
-                    .padding(.horizontal, compact ? 8 : 10)
-                    .frame(height: compact ? 22 : 25)
+                    .foregroundColor(isSelected ? WarmTheme.inkPrimary : WarmTheme.inkSecondary)
+                    .padding(.horizontal, compact ? 9 : 10)
+                    .frame(height: compact ? 24 : 25)
                     .background(
                         RoundedRectangle(cornerRadius: compact ? 5.5 : 6.5, style: .continuous)
-                            .fill(isSelected ? WarmTheme.tealSoft : Color.clear)
+                            .fill(isSelected ? WarmTheme.cardBackground : Color.clear)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: compact ? 5.5 : 6.5, style: .continuous)
+                            .stroke(isSelected ? WarmTheme.border : Color.clear, lineWidth: 1)
                     )
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(2.5)
+        .padding(2)
         .background(
             RoundedRectangle(cornerRadius: compact ? 7.5 : 8.5, style: .continuous)
-                .fill(WarmTheme.cardBackground)
+                .fill(compact ? WarmTheme.windowBackground : WarmTheme.windowBackground)
         )
         .overlay(
             RoundedRectangle(cornerRadius: compact ? 7.5 : 8.5, style: .continuous)
@@ -773,65 +779,84 @@ struct ConnectionHelperView: View {
 
     private var connectedDropStage: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Pinned top controls: presence bar + drop zone never scroll away.
+            // Pinned top controls: single-row status bar + drop zone never scroll away.
             VStack(alignment: .leading, spacing: 11) {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 10) {
+                HStack(alignment: .center, spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill(dropServer.isPhoneConnected ? WarmTheme.tealSoft : WarmTheme.accentSoft)
+                            .frame(width: 28, height: 28)
+
                         Circle()
                             .fill(dropServer.isPhoneConnected ? WarmTheme.teal : WarmTheme.accent)
                             .frame(width: 9, height: 9)
+                    }
 
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(dropServer.connectedSummaryTitle)
-                            .font(.system(size: 13.5, weight: .bold))
+                            .font(.system(size: 13.5, weight: .semibold))
                             .foregroundColor(WarmTheme.inkPrimary)
                             .lineLimit(1)
 
-                        Spacer(minLength: 8)
-
-                        Button {
-                            forceShowDropQR = true
-                        } label: {
-                            HStack(spacing: 5) {
-                                MaterialIcon(.qrCode2, size: 14)
-                                Text("Show QR")
-                            }
-                        }
-                        .buttonStyle(WarmSecondaryButtonStyle(height: 27, horizontalPadding: 10))
-
-                        Button {
-                            forceShowDropQR = false
-                            dropServer.endSession()
-                        } label: {
-                            HStack(spacing: 4) {
-                                MaterialIcon(.logout, size: 14)
-                                Text("End Session")
-                            }
-                        }
-                        .buttonStyle(WarmSecondaryButtonStyle(height: 27, horizontalPadding: 10))
-                        .help("Disconnect phones and invalidate this QR code")
-                    }
-
-                    HStack(spacing: 8) {
                         Text(dropServer.connectedDevicesSubtitle)
                             .font(.system(size: 11.5))
                             .foregroundColor(WarmTheme.inkSecondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
+                    }
 
-                        Spacer(minLength: 8)
+                    Spacer(minLength: 8)
 
+                    HStack(spacing: 6) {
                         sharingModeControl(compact: true)
+
+                        Rectangle()
+                            .fill(WarmTheme.border)
+                            .frame(width: 1, height: 16)
+                            .padding(.horizontal, 2)
+
+                        Button {
+                            forceShowDropQR = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                MaterialIcon(.qrCode2, size: 14)
+                                Text("QR")
+                            }
+                        }
+                        .buttonStyle(WarmSecondaryButtonStyle(height: 28, horizontalPadding: 9))
+                        .help("Show QR code")
+
+                        Button {
+                            forceShowDropQR = false
+                            dropServer.endSession()
+                        } label: {
+                            Text("End")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(WarmTheme.danger)
+                                .padding(.horizontal, 10)
+                                .frame(height: 28)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                                        .fill(WarmTheme.dangerSoft)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                                        .stroke(WarmTheme.danger.opacity(0.25), lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("End session and invalidate QR code")
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 13)
                 .padding(.vertical, 10)
                 .background(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(dropServer.isPhoneConnected ? WarmTheme.tealSoft : WarmTheme.windowBackground)
+                        .fill(WarmTheme.windowBackground)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(dropServer.isPhoneConnected ? WarmTheme.teal.opacity(0.35) : WarmTheme.border, lineWidth: 1)
+                        .stroke(WarmTheme.border, lineWidth: 1)
                 )
 
                 HStack(spacing: 12) {

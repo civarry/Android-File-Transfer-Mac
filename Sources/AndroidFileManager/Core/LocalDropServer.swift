@@ -300,27 +300,23 @@ final class LocalDropServer: ObservableObject {
 
     var connectedSummaryTitle: String {
         if connectedClients.count > 1 {
-            return "\(connectedClients.count) phones connected on Wi-Fi"
+            return "\(connectedClients.count) phones connected"
         }
         if let first = connectedClients.first {
-            return "\(first.label) connected on Wi-Fi"
+            return "\(first.label) connected"
         }
         if let name = connectedPhoneName, isPhoneConnected {
-            return "\(name) connected on Wi-Fi"
+            return "\(name) connected"
         }
         if !activeTransfers.isEmpty {
             return "Receiving files over Wi-Fi"
         }
-        return "Waiting for phone to stay on transfer page"
+        return "Waiting for phone on transfer page"
     }
 
     var connectedDevicesSubtitle: String {
-        let expiryHint: String
-        if let mins = idleMinutesRemaining, mins <= 3 {
-            expiryHint = "Expires in \(mins) min"
-        } else {
-            expiryHint = "Auto-expires after 10 min idle"
-        }
+        let mins = idleMinutesRemaining ?? 10
+        let expiryHint = "Expires in \(mins)m idle"
 
         if connectedClients.count > 1 {
             let names = connectedClients.map(\.label).prefix(3).joined(separator: ", ")
@@ -328,7 +324,7 @@ final class LocalDropServer: ObservableObject {
             return "\(names)\(suffix) · \(expiryHint)"
         }
         if sharingMode == .group {
-            return "Group mode (multiple phones can join) · \(expiryHint)"
+            return "Group mode · \(expiryHint)"
         }
         return "Locked to 1 phone · \(expiryHint)"
     }
