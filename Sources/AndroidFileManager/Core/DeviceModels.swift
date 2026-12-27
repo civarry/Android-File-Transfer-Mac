@@ -48,6 +48,10 @@ struct Device: Identifiable, Hashable, Sendable {
         state == "unauthorized"
     }
 
+    var isWireless: Bool {
+        id.contains(":") || id.contains("_adb-tls-connect")
+    }
+
     var displayName: String {
         if let name = friendlyName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
             return name
@@ -492,6 +496,8 @@ enum ADBError: Error, LocalizedError {
 enum PreviewStateMode: String {
     case unplugged
     case unauthorized
+    case wifi
+    case drop
 }
 
 struct LaunchOptions {

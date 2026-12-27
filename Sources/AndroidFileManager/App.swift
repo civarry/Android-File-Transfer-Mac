@@ -28,6 +28,8 @@ struct AndroidFileManagerApp: App {
     @State private var triggerRefresh = false
     @State private var triggerGoToPath = false
     @State private var triggerOpenApps = false
+    @State private var triggerOpenWireless = false
+    @State private var triggerOpenQuickDrop = false
     @State private var triggerSelectAll = false
     @State private var triggerDeselectAll = false
 
@@ -40,6 +42,8 @@ struct AndroidFileManagerApp: App {
                 triggerRefresh: $triggerRefresh,
                 triggerGoToPath: $triggerGoToPath,
                 triggerOpenApps: $triggerOpenApps,
+                triggerOpenWireless: $triggerOpenWireless,
+                triggerOpenQuickDrop: $triggerOpenQuickDrop,
                 triggerSelectAll: $triggerSelectAll,
                 triggerDeselectAll: $triggerDeselectAll
             )
@@ -93,6 +97,18 @@ struct AndroidFileManagerApp: App {
 
                 Toggle("Show Hidden Files", isOn: $showHiddenFiles)
                     .keyboardShortcut(".", modifiers: [.command, .shift])
+
+                Divider()
+
+                Button("Connect over Wi-Fi (QR)...") {
+                    triggerOpenWireless = true
+                }
+                .keyboardShortcut("w", modifiers: [.command, .shift])
+
+                Button("Quick Wi-Fi Drop (Camera QR)...") {
+                    triggerOpenQuickDrop = true
+                }
+                .keyboardShortcut("k", modifiers: [.command, .shift])
 
                 Divider()
 

@@ -683,6 +683,18 @@ final class ADBManager: ObservableObject {
         return directory.appendingPathComponent("\(baseName) (\(UUID().uuidString.prefix(6)))\(ext)")
     }
 
+    nonisolated func pairWireless(hostPort: String, code: String) async throws -> String {
+        try await runCommandAsync(args: ["pair", hostPort, code])
+    }
+
+    nonisolated func connectWireless(hostPort: String) async throws -> String {
+        try await runCommandAsync(args: ["connect", hostPort])
+    }
+
+    nonisolated func disconnectWireless(deviceId: String) async throws -> String {
+        try await runCommandAsync(args: ["disconnect", deviceId])
+    }
+
     // MARK: - App Management
 
     nonisolated func listInstalledPackages(deviceId: String) async throws -> [AppPackage] {

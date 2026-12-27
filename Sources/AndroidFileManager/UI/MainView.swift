@@ -9,6 +9,7 @@ struct MainView: View {
     @State private var cameraBasePath: String = "/storage/emulated/0/DCIM/Camera"
     @State private var hasInitializedDevicePath: String?
     @State private var isAppsSheetPresented: Bool = false
+    @State private var wirelessSheetTab: ConnectionTab?
     @State private var didApplyLaunchSheet: Bool = false
 
     @Binding var showHiddenFiles: Bool
@@ -17,6 +18,8 @@ struct MainView: View {
     @Binding var triggerRefresh: Bool
     @Binding var triggerGoToPath: Bool
     @Binding var triggerOpenApps: Bool
+    @Binding var triggerOpenWireless: Bool
+    @Binding var triggerOpenQuickDrop: Bool
     @Binding var triggerSelectAll: Bool
     @Binding var triggerDeselectAll: Bool
 
@@ -58,6 +61,14 @@ struct MainView: View {
         return .unplugged
     }
 
+    private var helperInitialTab: ConnectionTab {
+        switch launchOptions.previewState {
+        case .wifi: return .wifiQR
+        case .drop: return .quickDrop
+        default: return .usb
+        }
+    }
+
     private var forcedColorScheme: ColorScheme? {
         switch launchOptions.forcedAppearance {
         case "light": return .light
@@ -77,6 +88,12 @@ struct MainView: View {
                         onSelectDevice: { chosen in
                             selectedDeviceID = chosen.id
                         },
+                        onDisconnectWireless: { wirelessDev in
+                            Task {
+                                _ = try? await adbManager.disconnectWireless(deviceId: wirelessDev.id)
+                                await adbManager.refreshDevices(forceMetadataRefresh: true)
+                            }
+                        },
                         onSelectPlace: { place in
                             Task {
                                 let resolved = await adbManager.resolvePlacePath(place, deviceId: device.id)
@@ -85,6 +102,9 @@ struct MainView: View {
                                 }
                                 currentPath = resolved
                             }
+                        },
+                        onOpenWireless: {
+                            wirelessSheetTab = .wifiQR
                         },
                         onOpenApps: {
                             isAppsSheetPresented = true
@@ -115,6 +135,9 @@ struct MainView: View {
                 .sheet(isPresented: $isAppsSheetPresented) {
                     AppManagerSheet(adbManager: adbManager, device: device)
                 }
+                .sheet(item: $wirelessSheetTab) { tab in
+                    WirelessConnectSheet(adbManager: adbManager, initialTab: tab)
+                }
                 .task(id: device.id) {
                     guard hasInitializedDevicePath != device.id else { return }
                     hasInitializedDevicePath = device.id
@@ -135,9 +158,11 @@ struct MainView: View {
                 }
             } else {
                 ConnectionHelperView(
+                    adbManager: adbManager,
                     mode: helperMode,
                     isADBReady: adbManager.isADBReady,
                     isChecking: adbManager.isCheckingDevices,
+                    initialTab: helperInitialTab,
                     onCheckAgain: {
                         Task { await adbManager.refreshDevices(forceMetadataRefresh: true) }
                     }
@@ -155,6 +180,22 @@ struct MainView: View {
                 triggerOpenApps = false
                 if activeDevice != nil {
                     isAppsSheetPresented = true
+                }
+            }
+        }
+        .onChange(of: triggerOpenWireless) { flag in
+            if flag {
+                triggerOpenWireless = false
+                if activeDevice != nil {
+                    wirelessSheetTab = .wifiQR
+                }
+            }
+        }
+        .onChange(of: triggerOpenQuickDrop) { flag in
+            if flag {
+                triggerOpenQuickDrop = false
+                if activeDevice != nil {
+                    wirelessSheetTab = .quickDrop
                 }
             }
         }

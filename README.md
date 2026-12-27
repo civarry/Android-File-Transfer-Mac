@@ -1,6 +1,6 @@
 # Android File Transfer for Mac
 
-A native macOS app for moving photos, videos, documents, and folders between your Android phone and your Mac over USB.
+A native macOS app for moving photos, videos, documents, and folders between your Android phone and your Mac over USB or Wi-Fi (with QR code pairing).
 
 No cloud uploads, no Python setup, no Homebrew ADB install, and no developer jargon. ADB is bundled directly inside the app.
 
@@ -61,6 +61,15 @@ The app walks you through this automatically if your phone is unplugged or waiti
 
 <img src="docs/screenshots/connect-helper-light.png" alt="Guided connection helper prompting the user to tap Allow on their Android phone" width="760">
 
+## No USB Cable? Connect Wirelessly with a QR Code
+
+Open the app without plugging in a cable (or click **Wi-Fi QR & Drop** in the sidebar anytime) and choose between two built-in wireless modes:
+
+- **Wi-Fi QR (Full App Wirelessly, Android 11+)**: Open **Settings > Developer Options > Wireless Debugging > Pair device with QR code** on your phone and scan the QR shown on your Mac. The app discovers your phone over local Wi-Fi, pairs automatically, and gives you the full folder browser, photo thumbnails, preview, and auto-reconnect on future visits (plus a 6-digit pairing code option).
+- **Quick Drop (Zero Phone Setup)**: Point your phone's normal Camera app at the QR code to open a private transfer page on your home Wi-Fi. Send photos and videos straight into your Mac Downloads folder, or drop files onto the Mac window to download them on your phone. Nothing leaves your local Wi-Fi network.
+
+<img src="docs/screenshots/wifi-qr-dark.png" alt="Wireless QR pairing screen for connecting Android over Wi-Fi without a USB cable" width="760">
+
 ## Features
 
 - **Real Photo Thumbnails + Grid and List Views**: `Camera & Photos` and `Pictures & Screenshots` open in a visual Grid view with fast USB thumbnails. `Downloads`, `Documents`, `Videos & Movies`, `Music & Audio`, and `All Phone Storage` open in a clean List view, and you can switch views anytime.
@@ -84,6 +93,8 @@ The app walks you through this automatically if your phone is unplugged or waiti
 - `Cmd+R`: Refresh the current folder
 - `Cmd+Shift+.`: Show or hide hidden files (dotfiles)
 - `Cmd+Shift+G`: Go to a custom Android storage path
+- `Cmd+Shift+W`: Connect over Wi-Fi (QR)
+- `Cmd+Shift+K`: Open Quick Wi-Fi Drop (Camera QR)
 - `Cmd+Shift+A`: Open Apps & APK Tools
 
 ## Build from Source
@@ -128,7 +139,10 @@ Android-File-Transfer-Mac/
     ├── Core/
     │   ├── ADBManager.swift
     │   ├── DeviceModels.swift
-    │   └── ThumbnailLoader.swift
+    │   ├── LocalDropServer.swift
+    │   ├── QRCodeGenerator.swift
+    │   ├── ThumbnailLoader.swift
+    │   └── WirelessPairingManager.swift
     ├── UI/
     │   ├── AppManagerView.swift
     │   ├── ConnectionHelperView.swift
