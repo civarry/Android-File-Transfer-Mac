@@ -560,7 +560,10 @@ struct ConnectionHelperView: View {
 
     private var quickDropContent: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if shouldShowConnectedDropStage {
+            if dropServer.isSessionExpired {
+                expiredDropStage
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.99)))
+            } else if shouldShowConnectedDropStage {
                 connectedDropStage
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.99)))
             } else {
@@ -578,11 +581,95 @@ struct ConnectionHelperView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.85), value: shouldShowConnectedDropStage)
+        .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.85), value: dropServer.isSessionExpired)
         .onChange(of: dropServer.isPhoneConnected) { connected in
             if connected {
                 forceShowDropQR = false
             }
         }
+    }
+
+    private func sharingModeControl(compact: Bool = false) -> some View {
+        HStack(spacing: 2) {
+            ForEach(DropSharingMode.allCases) { option in
+                let isSelected = dropServer.sharingMode == option
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                        dropServer.setSharingMode(option)
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        MaterialIcon(option == .singlePhone ? .smartphone : .group, size: compact ? 13 : 14)
+                        Text(option.rawValue)
+                            .font(.system(size: compact ? 11 : 11.5, weight: isSelected ? .semibold : .medium))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .foregroundColor(isSelected ? WarmTheme.teal : WarmTheme.inkSecondary)
+                    .padding(.horizontal, compact ? 8 : 10)
+                    .frame(height: compact ? 22 : 25)
+                    .background(
+                        RoundedRectangle(cornerRadius: compact ? 5.5 : 6.5, style: .continuous)
+                            .fill(isSelected ? WarmTheme.tealSoft : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2.5)
+        .background(
+            RoundedRectangle(cornerRadius: compact ? 7.5 : 8.5, style: .continuous)
+                .fill(WarmTheme.cardBackground)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: compact ? 7.5 : 8.5, style: .continuous)
+                .stroke(WarmTheme.border, lineWidth: 1)
+        )
+        .fixedSize()
+    }
+
+    private var expiredDropStage: some View {
+        VStack(spacing: 14) {
+            Spacer()
+
+            ZStack {
+                Circle()
+                    .fill(WarmTheme.accentSoft)
+                    .frame(width: 56, height: 56)
+
+                MaterialIcon(.timerOff, size: 28)
+                    .foregroundColor(WarmTheme.accent)
+            }
+
+            VStack(spacing: 6) {
+                Text("Session expired for safety")
+                    .font(.system(size: 16.5, weight: .bold))
+                    .foregroundColor(WarmTheme.inkPrimary)
+
+                Text(dropServer.expiredReason ?? "No activity recently. The previous QR link no longer works.")
+                    .font(.system(size: 13))
+                    .foregroundColor(WarmTheme.inkSecondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
+            }
+
+            Button {
+                forceShowDropQR = false
+                dropServer.restartFreshSession()
+            } label: {
+                HStack(spacing: 6) {
+                    MaterialIcon(.qrCode2, size: 16)
+                    Text("Generate New QR")
+                }
+            }
+            .buttonStyle(WarmPrimaryButtonStyle(height: 35, horizontalPadding: 16))
+            .padding(.top, 4)
+
+            Spacer()
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var qrSetupDropStage: some View {
@@ -594,7 +681,25 @@ struct ConnectionHelperView: View {
                         caption: "Scan with Phone Camera"
                     )
 
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 11) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 8) {
+                                Text("Who can join")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(WarmTheme.inkSecondary)
+                                sharingModeControl(compact: false)
+                            }
+
+                            Text(
+                                dropServer.sharingMode == .singlePhone
+                                    ? "Locks to the first phone that scans. Auto-expires when idle."
+                                    : "Multiple phones can scan and share at once. Auto-expires when idle."
+                            )
+                            .font(.system(size: 11.5))
+                            .foregroundColor(WarmTheme.inkTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+
                         numberedStep(
                             number: "1",
                             tint: WarmTheme.tealSoft,
@@ -608,7 +713,7 @@ struct ConnectionHelperView: View {
                             tint: WarmTheme.tealSoft,
                             ink: WarmTheme.teal,
                             title: "Send photos, videos, or any file both ways",
-                            detail: "Photos from your phone save straight into Mac Downloads. Drop files here anytime to send to your phone."
+                            detail: "Photos save straight into Mac Downloads. Drop files here anytime to send to your phone."
                         )
 
                         HStack(spacing: 8) {
@@ -627,7 +732,7 @@ struct ConnectionHelperView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, 24)
-                .padding(.top, 20)
+                .padding(.top, 18)
                 .padding(.bottom, 14)
             }
 
@@ -641,11 +746,12 @@ struct ConnectionHelperView: View {
 
                     Text(
                         dropServer.isRunning
-                            ? "Ready on \(dropServer.macDisplayName) (local Wi-Fi only)"
+                            ? "Ready on \(dropServer.macDisplayName) · Local Wi-Fi only · Auto-expires in \(dropServer.idleMinutesRemaining ?? 5)m"
                             : "Starting local Wi-Fi transfer..."
                     )
                     .font(.system(size: 12.5))
                     .foregroundColor(WarmTheme.inkSecondary)
+                    .lineLimit(1)
                 }
 
                 Spacer()
@@ -668,37 +774,54 @@ struct ConnectionHelperView: View {
     private var connectedDropStage: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Pinned top controls: presence bar + drop zone never scroll away.
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
-                    Circle()
-                        .fill(dropServer.isPhoneConnected ? WarmTheme.teal : WarmTheme.accent)
-                        .frame(width: 9, height: 9)
+            VStack(alignment: .leading, spacing: 11) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        Circle()
+                            .fill(dropServer.isPhoneConnected ? WarmTheme.teal : WarmTheme.accent)
+                            .frame(width: 9, height: 9)
 
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(
-                            dropServer.isPhoneConnected
-                                ? "\(dropServer.connectedPhoneName ?? "Phone") connected on Wi-Fi"
-                                : "Waiting for phone to stay on transfer page"
-                        )
-                        .font(.system(size: 13.5, weight: .bold))
-                        .foregroundColor(WarmTheme.inkPrimary)
+                        Text(dropServer.connectedSummaryTitle)
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundColor(WarmTheme.inkPrimary)
+                            .lineLimit(1)
 
-                        Text("Files sent from your phone save automatically to your Mac Downloads folder.")
-                            .font(.system(size: 12))
-                            .foregroundColor(WarmTheme.inkSecondary)
-                    }
+                        Spacer(minLength: 8)
 
-                    Spacer(minLength: 8)
-
-                    Button {
-                        forceShowDropQR = true
-                    } label: {
-                        HStack(spacing: 5) {
-                            MaterialIcon(.qrCode2, size: 15)
-                            Text("Show QR")
+                        Button {
+                            forceShowDropQR = true
+                        } label: {
+                            HStack(spacing: 5) {
+                                MaterialIcon(.qrCode2, size: 14)
+                                Text("Show QR")
+                            }
                         }
+                        .buttonStyle(WarmSecondaryButtonStyle(height: 27, horizontalPadding: 10))
+
+                        Button {
+                            forceShowDropQR = false
+                            dropServer.endSession()
+                        } label: {
+                            HStack(spacing: 4) {
+                                MaterialIcon(.logout, size: 14)
+                                Text("End Session")
+                            }
+                        }
+                        .buttonStyle(WarmSecondaryButtonStyle(height: 27, horizontalPadding: 10))
+                        .help("Disconnect phones and invalidate this QR code")
                     }
-                    .buttonStyle(WarmSecondaryButtonStyle(height: 30, horizontalPadding: 11))
+
+                    HStack(spacing: 8) {
+                        Text(dropServer.connectedDevicesSubtitle)
+                            .font(.system(size: 11.5))
+                            .foregroundColor(WarmTheme.inkSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        Spacer(minLength: 8)
+
+                        sharingModeControl(compact: true)
+                    }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
@@ -887,9 +1010,13 @@ struct ConnectionHelperView: View {
                                                 .foregroundColor(WarmTheme.inkPrimary)
                                                 .lineLimit(1)
                                                 .truncationMode(.middle)
-                                            Text(item.formattedSize)
-                                                .font(.system(size: 11.5).monospacedDigit())
-                                                .foregroundColor(WarmTheme.inkSecondary)
+                                            Text(
+                                                (item.senderName != nil && item.senderName != "Phone Browser")
+                                                    ? "\(item.formattedSize) · from \(item.senderName!)"
+                                                    : item.formattedSize
+                                            )
+                                            .font(.system(size: 11.5).monospacedDigit())
+                                            .foregroundColor(WarmTheme.inkSecondary)
                                         }
 
                                         Spacer()

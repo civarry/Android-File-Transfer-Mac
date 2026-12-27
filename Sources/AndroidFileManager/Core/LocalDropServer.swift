@@ -2,6 +2,28 @@ import AppKit
 import Foundation
 import ImageIO
 import Network
+import Security
+
+enum DropSharingMode: String, CaseIterable, Identifiable, Sendable {
+    case singlePhone = "One Phone"
+    case group = "Group"
+
+    var id: String { rawValue }
+}
+
+struct ConnectedDropClient: Identifiable, Equatable, Sendable {
+    let id: String
+    var label: String
+    let connectedAt: Date
+    var lastSeenAt: Date
+}
+
+private enum DropAuthDecision: Sendable {
+    case allowed(clientId: String, setCookieValue: String?, isNewClaim: Bool, clientLabel: String)
+    case expired
+    case lockedToAnotherPhone(ownerLabel: String)
+    case forbidden
+}
 
 struct SharedDropFile: Identifiable, Equatable {
     let id: String
@@ -52,6 +74,7 @@ struct ReceivedDropItem: Identifiable, Equatable {
     let size: Int64
     let receivedAt: Date
     let isImage: Bool
+    let senderName: String?
 
     var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
@@ -61,24 +84,137 @@ struct ReceivedDropItem: Identifiable, Equatable {
 private final class DropStateBox: @unchecked Sendable {
     private let lock = NSLock()
     private var token: String = ""
+    private var sharingMode: DropSharingMode = .singlePhone
+    private var isExpired: Bool = false
+    private var clients: [String: ConnectedDropClient] = [:]
     private var files: [SharedDropFile] = []
     private var macName: String = "Mac"
     private var thumbCache: [String: Data] = [:]
+    private var activeDownloads: Int = 0
 
-    func update(token: String, files: [SharedDropFile], macName: String) {
+    func update(
+        token: String,
+        sharingMode: DropSharingMode,
+        isExpired: Bool,
+        files: [SharedDropFile],
+        macName: String,
+        resetClients: Bool = false
+    ) {
         lock.lock()
+        let tokenChanged = self.token != token
         self.token = token
+        self.sharingMode = sharingMode
+        self.isExpired = isExpired
         self.files = files
         self.macName = macName
+        if resetClients || tokenChanged || isExpired {
+            clients.removeAll()
+        } else if sharingMode == .singlePhone && clients.count > 1 {
+            // Keep only the most recently seen client when tightening from Group -> One Phone.
+            if let newest = clients.values.max(by: { $0.lastSeenAt < $1.lastSeenAt }) {
+                clients = [newest.id: newest]
+            }
+        }
         let validIDs = Set(files.map(\.id))
         thumbCache = thumbCache.filter { validIDs.contains($0.key) }
         lock.unlock()
     }
 
-    func currentToken() -> String {
+    func authorize(
+        queryToken: String?,
+        cookieHeader: String?,
+        parsedPhoneLabel: String,
+        makeClientID: () -> String
+    ) -> DropAuthDecision {
         lock.lock()
         defer { lock.unlock() }
-        return token
+
+        if isExpired || token.isEmpty {
+            return .expired
+        }
+
+        let now = Date()
+
+        // 1. Existing HttpOnly session cookie (survives URL token stripping & refreshes).
+        if let rawCookie = Self.extractCookieValue(named: "aft_session", from: cookieHeader) {
+            let parts = rawCookie.split(separator: ".", maxSplits: 1)
+            if parts.count == 2 {
+                let cookieToken = String(parts[0])
+                let clientId = String(parts[1])
+                if cookieToken == token, var existing = clients[clientId] {
+                    existing.lastSeenAt = now
+                    if existing.label == "Phone Browser" && parsedPhoneLabel != "Phone Browser" {
+                        existing.label = parsedPhoneLabel
+                    }
+                    clients[clientId] = existing
+                    return .allowed(
+                        clientId: clientId,
+                        setCookieValue: nil,
+                        isNewClaim: false,
+                        clientLabel: existing.label
+                    )
+                }
+            }
+        }
+
+        // 2. First-time QR scan with query token ?t=<token>.
+        guard let provided = queryToken, !provided.isEmpty, provided == token else {
+            return .forbidden
+        }
+
+        // In One Phone mode, once a phone has claimed the session, block other browsers/phones.
+        if sharingMode == .singlePhone, let owner = clients.values.first {
+            return .lockedToAnotherPhone(ownerLabel: owner.label)
+        }
+
+        let newID = makeClientID()
+        let client = ConnectedDropClient(
+            id: newID,
+            label: parsedPhoneLabel,
+            connectedAt: now,
+            lastSeenAt: now
+        )
+        clients[newID] = client
+        let cookieVal = "\(token).\(newID)"
+        return .allowed(
+            clientId: newID,
+            setCookieValue: cookieVal,
+            isNewClaim: true,
+            clientLabel: client.label
+        )
+    }
+
+    func activeClientsSnapshot(within window: TimeInterval) -> [ConnectedDropClient] {
+        lock.lock()
+        defer { lock.unlock() }
+        let now = Date()
+        return clients.values
+            .filter { now.timeIntervalSince($0.lastSeenAt) < window }
+            .sorted { $0.connectedAt < $1.connectedAt }
+    }
+
+    func claimedClientCount() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return clients.count
+    }
+
+    func incrementDownloads() {
+        lock.lock()
+        activeDownloads += 1
+        lock.unlock()
+    }
+
+    func decrementDownloads() {
+        lock.lock()
+        activeDownloads = max(0, activeDownloads - 1)
+        lock.unlock()
+    }
+
+    func hasActiveDownloads() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeDownloads > 0
     }
 
     func currentFiles() -> [SharedDropFile] {
@@ -93,6 +229,12 @@ private final class DropStateBox: @unchecked Sendable {
         return macName
     }
 
+    func currentSharingMode() -> DropSharingMode {
+        lock.lock()
+        defer { lock.unlock() }
+        return sharingMode
+    }
+
     func cachedThumb(id: String) -> Data? {
         lock.lock()
         defer { lock.unlock() }
@@ -104,6 +246,19 @@ private final class DropStateBox: @unchecked Sendable {
         thumbCache[id] = data
         lock.unlock()
     }
+
+    private static func extractCookieValue(named name: String, from header: String?) -> String? {
+        guard let header, !header.isEmpty else { return nil }
+        for part in header.split(separator: ";") {
+            let trimmed = part.trimmingCharacters(in: .whitespaces)
+            guard let eq = trimmed.firstIndex(of: "=") else { continue }
+            let key = trimmed[..<eq].trimmingCharacters(in: .whitespaces)
+            if key == name {
+                return trimmed[trimmed.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return nil
+    }
 }
 
 /// Lightweight local-Wi-Fi HTTP server for zero-setup "Camera QR" transfer:
@@ -111,14 +266,23 @@ private final class DropStateBox: @unchecked Sendable {
 /// mobile page for fast two-way photo, video, and file transfer over local Wi-Fi.
 @MainActor
 final class LocalDropServer: ObservableObject {
+    static let connectedIdleExpirySeconds: TimeInterval = 600 // 10 minutes idle with phone connected
+    static let waitingIdleExpirySeconds: TimeInterval = 300   // 5 minutes idle with no phone connected
+    static let clientActiveWindowSeconds: TimeInterval = 90
+
     @Published var isRunning: Bool = false
     @Published var shareURLString: String = ""
     @Published var qrImage: NSImage?
     @Published var sharedFiles: [SharedDropFile] = []
     @Published var activeTransfers: [ActiveDropTransfer] = []
     @Published var receivedItems: [ReceivedDropItem] = []
+    @Published var sharingMode: DropSharingMode = .singlePhone
+    @Published var connectedClients: [ConnectedDropClient] = []
     @Published var connectedPhoneName: String?
     @Published var lastPhoneSeenAt: Date?
+    @Published var isSessionExpired: Bool = false
+    @Published var expiredReason: String?
+    @Published var idleMinutesRemaining: Int?
     @Published var statusError: String?
 
     let macDisplayName: String = {
@@ -129,8 +293,44 @@ final class LocalDropServer: ObservableObject {
 
     var isPhoneConnected: Bool {
         if !activeTransfers.isEmpty { return true }
+        if !connectedClients.isEmpty { return true }
         guard let last = lastPhoneSeenAt else { return false }
-        return Date().timeIntervalSince(last) < 90
+        return Date().timeIntervalSince(last) < Self.clientActiveWindowSeconds
+    }
+
+    var connectedSummaryTitle: String {
+        if connectedClients.count > 1 {
+            return "\(connectedClients.count) phones connected on Wi-Fi"
+        }
+        if let first = connectedClients.first {
+            return "\(first.label) connected on Wi-Fi"
+        }
+        if let name = connectedPhoneName, isPhoneConnected {
+            return "\(name) connected on Wi-Fi"
+        }
+        if !activeTransfers.isEmpty {
+            return "Receiving files over Wi-Fi"
+        }
+        return "Waiting for phone to stay on transfer page"
+    }
+
+    var connectedDevicesSubtitle: String {
+        let expiryHint: String
+        if let mins = idleMinutesRemaining, mins <= 3 {
+            expiryHint = "Expires in \(mins) min"
+        } else {
+            expiryHint = "Auto-expires after 10 min idle"
+        }
+
+        if connectedClients.count > 1 {
+            let names = connectedClients.map(\.label).prefix(3).joined(separator: ", ")
+            let suffix = connectedClients.count > 3 ? " +\(connectedClients.count - 3)" : ""
+            return "\(names)\(suffix) · \(expiryHint)"
+        }
+        if sharingMode == .group {
+            return "Group mode (multiple phones can join) · \(expiryHint)"
+        }
+        return "Locked to 1 phone · \(expiryHint)"
     }
 
     private var listener: NWListener?
@@ -138,6 +338,7 @@ final class LocalDropServer: ObservableObject {
     private var sessionToken: String = ""
     private var port: UInt16 = 0
     private var hostIP: String = ""
+    private var lastActivityAt: Date = Date()
     private var presenceTimer: Task<Void, Never>?
 
     private nonisolated let stateBox = DropStateBox()
@@ -147,13 +348,21 @@ final class LocalDropServer: ObservableObject {
     ]
 
     func start() {
-        if isRunning, listener != nil { return }
+        if isRunning, listener != nil, !isSessionExpired { return }
+        if isSessionExpired, listener != nil {
+            restartFreshSession()
+            return
+        }
         statusError = nil
+        isSessionExpired = false
+        expiredReason = nil
+        lastActivityAt = Date()
+        idleMinutesRemaining = Int(ceil(Self.waitingIdleExpirySeconds / 60.0))
 
         let ip = Self.detectLocalWiFiIP() ?? "127.0.0.1"
         hostIP = ip
         sessionToken = Self.randomToken(length: 14)
-        updateSnapshots()
+        updateSnapshots(resetClients: true)
 
         do {
             let params = NWParameters.tcp
@@ -200,21 +409,70 @@ final class LocalDropServer: ObservableObject {
         listener?.cancel()
         listener = nil
         isRunning = false
+        connectedClients.removeAll()
         connectedPhoneName = nil
         lastPhoneSeenAt = nil
         activeTransfers.removeAll()
+        isSessionExpired = false
+        expiredReason = nil
+        idleMinutesRemaining = nil
+        updateSnapshots(resetClients: true)
     }
 
-    func rotateSession() {
+    func setSharingMode(_ mode: DropSharingMode) {
+        guard sharingMode != mode else { return }
+        sharingMode = mode
+        touchActivity()
+        updateSnapshots(resetClients: false)
+        syncClientsFromBox()
+    }
+
+    /// Immediately revokes all connected phones, clears queued Mac files, and rotates to a fresh QR.
+    func endSession() {
+        sharedFiles.removeAll()
+        activeTransfers.removeAll()
+        connectedClients.removeAll()
         connectedPhoneName = nil
         lastPhoneSeenAt = nil
+        isSessionExpired = false
+        expiredReason = nil
+        touchActivity()
+        if listener == nil {
+            start()
+            return
+        }
         sessionToken = Self.randomToken(length: 14)
-        updateSnapshots()
+        updateSnapshots(resetClients: true)
         if port > 0 {
             let url = "http://\(hostIP):\(port)/?t=\(sessionToken)"
             shareURLString = url
             qrImage = QRCodeGenerator.makeImage(from: url, size: 360)
         }
+        startPresenceWatchdog()
+    }
+
+    func restartFreshSession() {
+        endSession()
+    }
+
+    private func expireSession(reason: String) {
+        isSessionExpired = true
+        expiredReason = reason
+        sharedFiles.removeAll()
+        connectedClients.removeAll()
+        connectedPhoneName = nil
+        lastPhoneSeenAt = nil
+        idleMinutesRemaining = 0
+        sessionToken = ""
+        shareURLString = ""
+        qrImage = nil
+        updateSnapshots(resetClients: true)
+    }
+
+    func touchActivity() {
+        lastActivityAt = Date()
+        let limit = isPhoneConnected ? Self.connectedIdleExpirySeconds : Self.waitingIdleExpirySeconds
+        idleMinutesRemaining = Int(ceil(limit / 60.0))
     }
 
     func addSharedFiles(_ urls: [URL]) {
@@ -258,16 +516,23 @@ final class LocalDropServer: ObservableObject {
             )
             sharedFiles.append(item)
         }
+        if isSessionExpired {
+            restartFreshSession()
+        } else {
+            touchActivity()
+        }
         updateSnapshots()
     }
 
     func removeSharedFile(_ item: SharedDropFile) {
         sharedFiles.removeAll { $0.id == item.id }
+        touchActivity()
         updateSnapshots()
     }
 
     func clearSharedFiles() {
         sharedFiles.removeAll()
+        touchActivity()
         updateSnapshots()
     }
 
@@ -282,26 +547,64 @@ final class LocalDropServer: ObservableObject {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 if Task.isCancelled { break }
                 guard let self else { break }
-                if !self.activeTransfers.isEmpty { continue }
-                if let last = self.lastPhoneSeenAt, Date().timeIntervalSince(last) >= 90 {
-                    self.connectedPhoneName = nil
-                    self.lastPhoneSeenAt = nil
+                if self.isSessionExpired { break }
+
+                self.syncClientsFromBox()
+
+                if !self.activeTransfers.isEmpty || self.stateBox.hasActiveDownloads() {
+                    self.touchActivity()
+                    continue
+                }
+
+                let limit = self.isPhoneConnected
+                    ? Self.connectedIdleExpirySeconds
+                    : Self.waitingIdleExpirySeconds
+                let elapsed = Date().timeIntervalSince(self.lastActivityAt)
+                let remaining = max(0, limit - elapsed)
+                self.idleMinutesRemaining = Int(ceil(remaining / 60.0))
+
+                if elapsed >= limit {
+                    let msg = self.isPhoneConnected
+                        ? "No transfer activity for 10 minutes. The old QR link no longer works."
+                        : "No phone connected for 5 minutes. The old QR link no longer works."
+                    self.expireSession(reason: msg)
+                    break
                 }
             }
         }
     }
 
-    private func updateSnapshots() {
-        stateBox.update(token: sessionToken, files: sharedFiles, macName: macDisplayName)
+    private func syncClientsFromBox() {
+        let active = stateBox.activeClientsSnapshot(within: Self.clientActiveWindowSeconds)
+        if connectedClients != active {
+            connectedClients = active
+        }
+        if let newest = active.max(by: { $0.lastSeenAt < $1.lastSeenAt }) {
+            connectedPhoneName = newest.label
+            lastPhoneSeenAt = newest.lastSeenAt
+        } else if activeTransfers.isEmpty {
+            connectedPhoneName = nil
+            lastPhoneSeenAt = nil
+        }
     }
 
-    private nonisolated func recordPhoneSeen(userAgent: String?) {
-        let parsed = Self.parsePhoneLabel(from: userAgent)
+    private func updateSnapshots(resetClients: Bool = false) {
+        stateBox.update(
+            token: sessionToken,
+            sharingMode: sharingMode,
+            isExpired: isSessionExpired,
+            files: sharedFiles,
+            macName: macDisplayName,
+            resetClients: resetClients
+        )
+    }
+
+    private nonisolated func notifyClientActivity(isMeaningfulActivity: Bool) {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            self.lastPhoneSeenAt = Date()
-            if self.connectedPhoneName == nil || parsed != "Phone Browser" {
-                self.connectedPhoneName = parsed
+            self.syncClientsFromBox()
+            if isMeaningfulActivity {
+                self.touchActivity()
             }
         }
     }
@@ -402,27 +705,104 @@ final class LocalDropServer: ObservableObject {
             return (item.name, val)
         })
 
-        let expectedToken = stateBox.currentToken()
-        let providedToken = queryMap["t"] ?? headers["x-drop-token"] ?? ""
-        guard !expectedToken.isEmpty, providedToken == expectedToken else {
-            sendSimpleResponse(
-                connection: connection,
-                status: "403 Forbidden",
-                contentType: "text/plain; charset=utf-8",
-                body: Data("Please scan the QR code on your Mac to open this transfer page.".utf8)
-            )
+        let providedToken = queryMap["t"] ?? headers["x-drop-token"]
+        let parsedPhoneLabel = Self.parsePhoneLabel(from: headers["user-agent"])
+        let auth = stateBox.authorize(
+            queryToken: providedToken,
+            cookieHeader: headers["cookie"],
+            parsedPhoneLabel: parsedPhoneLabel,
+            makeClientID: { Self.randomToken(length: 12) }
+        )
+
+        let isAPIRequest = path.hasPrefix("/api/")
+        let setCookieHeader: String?
+        let clientLabel: String
+
+        switch auth {
+        case .expired:
+            if isAPIRequest {
+                sendSimpleResponse(
+                    connection: connection,
+                    status: "410 Gone",
+                    contentType: "application/json; charset=utf-8",
+                    body: Data("{\"error\":\"expired\"}".utf8)
+                )
+            } else {
+                let html = Self.renderNoticePage(
+                    symbol: .timerOff,
+                    title: "Session expired",
+                    message: "This Quick Wi-Fi Drop session timed out for safety. Generate and scan a new QR code on your Mac to reconnect."
+                )
+                sendSimpleResponse(
+                    connection: connection,
+                    status: "410 Gone",
+                    contentType: "text/html; charset=utf-8",
+                    body: Data(html.utf8)
+                )
+            }
             return
+
+        case .lockedToAnotherPhone(let ownerLabel):
+            if isAPIRequest {
+                sendSimpleResponse(
+                    connection: connection,
+                    status: "423 Locked",
+                    contentType: "application/json; charset=utf-8",
+                    body: Data("{\"error\":\"locked\"}".utf8)
+                )
+            } else {
+                let html = Self.renderNoticePage(
+                    symbol: .lock,
+                    title: "Session locked to 1 phone",
+                    message: "This Mac is in One Phone mode and is currently connected to \(ownerLabel). Switch to Group mode on your Mac if you want multiple phones to join."
+                )
+                sendSimpleResponse(
+                    connection: connection,
+                    status: "423 Locked",
+                    contentType: "text/html; charset=utf-8",
+                    body: Data(html.utf8)
+                )
+            }
+            return
+
+        case .forbidden:
+            if isAPIRequest {
+                sendSimpleResponse(
+                    connection: connection,
+                    status: "403 Forbidden",
+                    contentType: "application/json; charset=utf-8",
+                    body: Data("{\"error\":\"forbidden\"}".utf8)
+                )
+            } else {
+                let html = Self.renderNoticePage(
+                    symbol: .qrCodeScanner,
+                    title: "Scan the QR code on your Mac",
+                    message: "This transfer link is no longer valid. Open Android File Transfer on your Mac and scan the active QR code to connect."
+                )
+                sendSimpleResponse(
+                    connection: connection,
+                    status: "403 Forbidden",
+                    contentType: "text/html; charset=utf-8",
+                    body: Data(html.utf8)
+                )
+            }
+            return
+
+        case .allowed(_, let cookieVal, let isNewClaim, let resolvedLabel):
+            setCookieHeader = cookieVal.map { "aft_session=\($0); Path=/; HttpOnly; SameSite=Lax; Max-Age=3600" }
+            clientLabel = resolvedLabel
+            let isMeaningful = isNewClaim || method == "POST" || path.hasPrefix("/api/download/")
+            notifyClientActivity(isMeaningfulActivity: isMeaningful)
         }
 
-        recordPhoneSeen(userAgent: headers["user-agent"])
-
         if method == "GET" && path == "/" {
-            let html = Self.renderPhoneWebPage(token: expectedToken, macName: stateBox.currentMacName())
+            let html = Self.renderPhoneWebPage(macName: stateBox.currentMacName())
             sendSimpleResponse(
                 connection: connection,
                 status: "200 OK",
                 contentType: "text/html; charset=utf-8",
-                body: Data(html.utf8)
+                body: Data(html.utf8),
+                setCookie: setCookieHeader
             )
             return
         }
@@ -432,7 +812,8 @@ final class LocalDropServer: ObservableObject {
                 connection: connection,
                 status: "200 OK",
                 contentType: "application/json; charset=utf-8",
-                body: Data("{\"ok\":true}".utf8)
+                body: Data("{\"ok\":true}".utf8),
+                setCookie: setCookieHeader
             )
             return
         }
@@ -450,6 +831,7 @@ final class LocalDropServer: ObservableObject {
             }
             let payload: [String: Any] = [
                 "macName": stateBox.currentMacName(),
+                "mode": stateBox.currentSharingMode().rawValue,
                 "files": items
             ]
             let json = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{\"files\":[]}".utf8)
@@ -457,7 +839,8 @@ final class LocalDropServer: ObservableObject {
                 connection: connection,
                 status: "200 OK",
                 contentType: "application/json; charset=utf-8",
-                body: json
+                body: json,
+                setCookie: setCookieHeader
             )
             return
         }
@@ -504,6 +887,7 @@ final class LocalDropServer: ObservableObject {
             let safeName = Self.sanitizeFilename(rawName)
             streamUploadToDownloads(
                 filename: safeName,
+                senderName: clientLabel,
                 contentLength: contentLength,
                 bodyPrefix: bodyPrefix,
                 connection: connection
@@ -518,6 +902,7 @@ final class LocalDropServer: ObservableObject {
 
     private nonisolated func streamUploadToDownloads(
         filename: String,
+        senderName: String,
         contentLength: Int64,
         bodyPrefix: Data,
         connection: NWConnection
@@ -558,12 +943,13 @@ final class LocalDropServer: ObservableObject {
         }
 
         if written >= contentLength {
-            finishUpload(transferID: transferID, handle: handle, targetURL: targetURL, size: written, connection: connection)
+            finishUpload(transferID: transferID, senderName: senderName, handle: handle, targetURL: targetURL, size: written, connection: connection)
             return
         }
 
         receiveUploadChunk(
             transferID: transferID,
+            senderName: senderName,
             connection: connection,
             handle: handle,
             targetURL: targetURL,
@@ -575,6 +961,7 @@ final class LocalDropServer: ObservableObject {
 
     private nonisolated func receiveUploadChunk(
         transferID: String,
+        senderName: String,
         connection: NWConnection,
         handle: FileHandle,
         targetURL: URL,
@@ -617,6 +1004,7 @@ final class LocalDropServer: ObservableObject {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.lastPhoneSeenAt = now
+                    self.touchActivity()
                     if let idx = self.activeTransfers.firstIndex(where: { $0.id == transferID }) {
                         self.activeTransfers[idx].bytesReceived = snapshotWritten
                     }
@@ -624,13 +1012,14 @@ final class LocalDropServer: ObservableObject {
             }
 
             if updatedWritten >= totalSize {
-                self.finishUpload(transferID: transferID, handle: handle, targetURL: targetURL, size: totalSize, connection: connection)
+                self.finishUpload(transferID: transferID, senderName: senderName, handle: handle, targetURL: targetURL, size: totalSize, connection: connection)
             } else if isComplete {
                 self.cleanupFailedUpload(transferID: transferID, handle: handle, targetURL: targetURL)
                 self.sendSimpleResponse(connection: connection, status: "400 Bad Request", contentType: "text/plain", body: Data("Incomplete upload".utf8))
             } else {
                 self.receiveUploadChunk(
                     transferID: transferID,
+                    senderName: senderName,
                     connection: connection,
                     handle: handle,
                     targetURL: targetURL,
@@ -652,6 +1041,7 @@ final class LocalDropServer: ObservableObject {
 
     private nonisolated func finishUpload(
         transferID: String,
+        senderName: String,
         handle: FileHandle,
         targetURL: URL,
         size: Int64,
@@ -664,12 +1054,14 @@ final class LocalDropServer: ObservableObject {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.activeTransfers.removeAll { $0.id == transferID }
+            self.touchActivity()
             let record = ReceivedDropItem(
                 name: savedName,
                 savedURL: targetURL,
                 size: size,
                 receivedAt: Date(),
-                isImage: isImg
+                isImage: isImg,
+                senderName: senderName
             )
             self.receivedItems.insert(record, at: 0)
         }
@@ -684,6 +1076,7 @@ final class LocalDropServer: ObservableObject {
             sendSimpleResponse(connection: connection, status: "404 Not Found", contentType: "text/plain", body: Data("File no longer available".utf8))
             return
         }
+        stateBox.incrementDownloads()
         let attrs = try? FileManager.default.attributesOfItem(atPath: file.url.path)
         let size = (attrs?[.size] as? NSNumber)?.int64Value ?? file.size
         let escapedName = file.name.replacingOccurrences(of: "\"", with: "")
@@ -693,11 +1086,13 @@ final class LocalDropServer: ObservableObject {
             + "Content-Type: application/octet-stream\r\n"
             + "Content-Length: \(size)\r\n"
             + "Content-Disposition: attachment; filename=\"\(escapedName)\"; filename*=UTF-8''\(encodedName)\r\n"
+            + "Cache-Control: no-store\r\n"
             + "Connection: close\r\n\r\n"
 
         connection.send(content: Data(header.utf8), completion: .contentProcessed { [weak self] error in
             if error != nil {
                 try? handle.close()
+                self?.stateBox.decrementDownloads()
                 connection.cancel()
                 return
             }
@@ -709,6 +1104,8 @@ final class LocalDropServer: ObservableObject {
         let chunk = (try? handle.read(upToCount: 131_072)) ?? Data()
         if chunk.isEmpty {
             try? handle.close()
+            stateBox.decrementDownloads()
+            notifyClientActivity(isMeaningfulActivity: true)
             connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] _ in
                 self?.gracefulClose(connection)
             })
@@ -717,6 +1114,7 @@ final class LocalDropServer: ObservableObject {
         connection.send(content: chunk, completion: .contentProcessed { [weak self] error in
             if error != nil {
                 try? handle.close()
+                self?.stateBox.decrementDownloads()
                 connection.cancel()
                 return
             }
@@ -728,13 +1126,17 @@ final class LocalDropServer: ObservableObject {
         connection: NWConnection,
         status: String,
         contentType: String,
-        body: Data
+        body: Data,
+        setCookie: String? = nil
     ) {
-        let header = "HTTP/1.1 \(status)\r\n"
+        var header = "HTTP/1.1 \(status)\r\n"
             + "Content-Type: \(contentType)\r\n"
             + "Content-Length: \(body.count)\r\n"
             + "Cache-Control: no-store\r\n"
-            + "Connection: close\r\n\r\n"
+        if let setCookie {
+            header += "Set-Cookie: \(setCookie)\r\n"
+        }
+        header += "Connection: close\r\n\r\n"
         var full = Data(header.utf8)
         full.append(body)
         connection.send(content: full, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] _ in
@@ -784,8 +1186,13 @@ final class LocalDropServer: ObservableObject {
         return cleaned.isEmpty ? "Phone_File_\(Int(Date().timeIntervalSince1970))" : cleaned
     }
 
-    private static func randomToken(length: Int) -> String {
+    private nonisolated static func randomToken(length: Int) -> String {
         let chars = Array("abcdefghjkmnpqrstuvwxyz23456789")
+        var bytes = [UInt8](repeating: 0, count: length)
+        let status = SecRandomCopyBytes(kSecRandomDefault, length, &bytes)
+        if status == errSecSuccess {
+            return String(bytes.map { chars[Int($0) % chars.count] })
+        }
         return String((0..<length).map { _ in chars.randomElement()! })
     }
 
@@ -846,7 +1253,47 @@ final class LocalDropServer: ObservableObject {
         "<svg width=\"\(size)\" height=\"\(size)\" viewBox=\"0 -960 960 960\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"\(symbol.svgPath)\"/></svg>"
     }
 
-    private nonisolated static func renderPhoneWebPage(token: String, macName: String) -> String {
+    private nonisolated static func renderNoticePage(symbol: MaterialSymbol, title: String, message: String) -> String {
+        let safeTitle = escapeHTML(title)
+        let safeMsg = escapeHTML(message)
+        let icon = materialSVG(symbol, size: 30)
+        return """
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+        <title>\(safeTitle)</title>
+        <style>
+          :root { --bg:#faf8f5; --surface:#fff; --ink:#1d1a16; --ink2:#5d554d; --border:#e6dfd5; --accent:#df6c45; --accent-soft:rgba(223,108,69,.14); }
+          @media (prefers-color-scheme: dark) {
+            :root { --bg:#16171b; --surface:#1f2127; --ink:#f5f2ed; --ink2:#b1aba3; --border:#2e3139; --accent:#ef7d57; --accent-soft:rgba(239,125,87,.16); }
+          }
+          * { box-sizing: border-box; margin: 0; padding: 0; }
+          body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+          .card { max-width: 380px; width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 28px 22px; text-align: center; }
+          .badge { width: 58px; height: 58px; border-radius: 16px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; margin: 0 auto 16px; }
+          h1 { font-size: 19px; font-weight: 700; margin-bottom: 8px; }
+          p { font-size: 14px; color: var(--ink2); line-height: 1.5; }
+        </style>
+        </head>
+        <body>
+          <div class="card">
+            <div class="badge">\(icon)</div>
+            <h1>\(safeTitle)</h1>
+            <p>\(safeMsg)</p>
+          </div>
+          <script>
+            if (window.location.search.includes("t=")) {
+              try { window.history.replaceState(null, "", "/"); } catch (_) {}
+            }
+          </script>
+        </body>
+        </html>
+        """
+    }
+
+    private nonisolated static func renderPhoneWebPage(macName: String) -> String {
         let safeMac = escapeHTML(macName)
         let iconMac = materialSVG(.laptopMac, size: 24)
         let iconUpload = materialSVG(.upload, size: 18)
@@ -1225,6 +1672,20 @@ final class LocalDropServer: ObservableObject {
             margin-top: 8px;
           }
 
+          .session-ended-banner {
+            display: none;
+            background: var(--surface);
+            border: 1px solid var(--danger);
+            border-radius: 16px;
+            padding: 16px;
+            margin-bottom: 14px;
+            text-align: center;
+          }
+          .session-ended-banner.show { display: block; }
+          .session-ended-banner h3 { font-size: 15px; font-weight: 700; color: var(--danger); margin-bottom: 4px; }
+          .session-ended-banner p { font-size: 13px; color: var(--ink2); line-height: 1.45; }
+          body.ended .panel { opacity: 0.45; pointer-events: none; }
+
           .panel { display: none; }
           .panel.active { display: block; }
         </style>
@@ -1255,6 +1716,11 @@ final class LocalDropServer: ObservableObject {
                 <span id="fromMacBadge" class="tab-badge">0</span>
               </button>
             </div>
+          </div>
+
+          <div id="sessionEndedBanner" class="session-ended-banner" role="alert">
+            <h3 id="endedTitle">Session ended</h3>
+            <p id="endedDesc">Scan the new QR code on your Mac to reconnect.</p>
           </div>
 
           <!-- SEND PANEL -->
@@ -1325,12 +1791,31 @@ final class LocalDropServer: ObservableObject {
           <div class="privacy-note">Direct Wi-Fi transfer. Nothing is uploaded to the internet.</div>
 
           <script>
-            const TOKEN = "\(token)";
+            // Strip the one-time QR token from the address bar and browser history immediately.
+            // All requests authenticate via the HttpOnly session cookie issued on first load.
+            if (window.location.search.includes("t=")) {
+              try { window.history.replaceState(null, "", "/"); } catch (_) {}
+            }
+
             let currentTab = "send";
             let uploadQueue = [];
             let isUploading = false;
             let latestMacFiles = [];
             let savedMacIDs = new Set();
+            let sessionEnded = false;
+
+            function markSessionEnded(title, desc) {
+              if (sessionEnded) return;
+              sessionEnded = true;
+              document.body.classList.add("ended");
+              const connRow = document.getElementById("connRow");
+              const connLabel = document.getElementById("connLabel");
+              connRow.classList.add("offline");
+              connLabel.textContent = title;
+              document.getElementById("endedTitle").textContent = title;
+              document.getElementById("endedDesc").textContent = desc;
+              document.getElementById("sessionEndedBanner").classList.add("show");
+            }
 
             function switchTab(tab) {
               currentTab = tab;
@@ -1463,7 +1948,8 @@ final class LocalDropServer: ObservableObject {
                 const startedAt = Date.now();
 
                 const xhr = new XMLHttpRequest();
-                xhr.open("POST", "/api/upload?t=" + encodeURIComponent(TOKEN) + "&name=" + encodeURIComponent(item.name));
+                xhr.withCredentials = true;
+                xhr.open("POST", "/api/upload?name=" + encodeURIComponent(item.name));
                 xhr.upload.onprogress = (e) => {
                   if (e.lengthComputable && e.total > 0) {
                     const pct = Math.min(100, Math.round((e.loaded / e.total) * 100));
@@ -1481,6 +1967,20 @@ final class LocalDropServer: ObservableObject {
                     sub.textContent = "Saved to Downloads - " + fmtSize(item.size);
                     badge.className = "status-badge done";
                     badge.innerHTML = '\(iconCheckJS)';
+                  } else if (xhr.status === 410) {
+                    item.status = "error";
+                    sub.className = "item-sub err";
+                    sub.textContent = "Session expired.";
+                    badge.className = "status-badge err";
+                    badge.textContent = "!";
+                    markSessionEnded("Session expired", "No activity for a while. Generate and scan a new QR code on your Mac.");
+                  } else if (xhr.status === 403 || xhr.status === 423) {
+                    item.status = "error";
+                    sub.className = "item-sub err";
+                    sub.textContent = "Session ended on Mac.";
+                    badge.className = "status-badge err";
+                    badge.textContent = "!";
+                    markSessionEnded("Session ended on Mac", "Scan the active QR code on your Mac to reconnect.");
                   } else {
                     item.status = "error";
                     sub.className = "item-sub err";
@@ -1539,7 +2039,7 @@ final class LocalDropServer: ObservableObject {
                 thumb.className = "thumb";
                 if (item.isImage) {
                   const img = document.createElement("img");
-                  img.src = "/api/thumb/" + encodeURIComponent(item.id) + "?t=" + encodeURIComponent(TOKEN);
+                  img.src = "/api/thumb/" + encodeURIComponent(item.id);
                   img.alt = "";
                   thumb.appendChild(img);
                 } else {
@@ -1559,7 +2059,7 @@ final class LocalDropServer: ObservableObject {
                 const isSaved = savedMacIDs.has(item.id);
                 const btn = document.createElement("a");
                 btn.className = "btn-save" + (isSaved ? " saved" : "");
-                btn.href = "/api/download/" + encodeURIComponent(item.id) + "?t=" + encodeURIComponent(TOKEN);
+                btn.href = "/api/download/" + encodeURIComponent(item.id);
                 btn.setAttribute("download", item.name);
                 btn.textContent = isSaved ? "Saved" : "Save";
                 btn.addEventListener("click", () => {
@@ -1574,10 +2074,11 @@ final class LocalDropServer: ObservableObject {
             }
 
             function saveAllFromMac() {
+              if (sessionEnded) return;
               latestMacFiles.forEach((item, idx) => {
                 setTimeout(() => {
                   const a = document.createElement("a");
-                  a.href = "/api/download/" + encodeURIComponent(item.id) + "?t=" + encodeURIComponent(TOKEN);
+                  a.href = "/api/download/" + encodeURIComponent(item.id);
                   a.download = item.name;
                   document.body.appendChild(a);
                   a.click();
@@ -1593,7 +2094,7 @@ final class LocalDropServer: ObservableObject {
             let consecutiveFailures = 0;
 
             async function pollMac() {
-              if (pollInFlight) return;
+              if (pollInFlight || sessionEnded) return;
               pollInFlight = true;
               const connRow = document.getElementById("connRow");
               const connLabel = document.getElementById("connLabel");
@@ -1601,14 +2102,22 @@ final class LocalDropServer: ObservableObject {
               const timer = controller ? setTimeout(() => controller.abort(), 4500) : null;
               try {
                 const res = await fetch(
-                  "/api/files?t=" + encodeURIComponent(TOKEN),
-                  { cache: "no-store", signal: controller ? controller.signal : undefined }
+                  "/api/files",
+                  { cache: "no-store", credentials: "same-origin", signal: controller ? controller.signal : undefined }
                 );
+                if (res.status === 410) {
+                  markSessionEnded("Session expired", "This session timed out after inactivity. Generate and scan a new QR code on your Mac.");
+                  return;
+                }
+                if (res.status === 403 || res.status === 423) {
+                  markSessionEnded("Session ended on Mac", "This session was closed or switched to One Phone mode on your Mac. Scan the active QR to reconnect.");
+                  return;
+                }
                 if (!res.ok) throw new Error("status " + res.status);
                 const data = await res.json();
                 consecutiveFailures = 0;
                 connRow.classList.remove("offline");
-                connLabel.textContent = "Connected on local Wi-Fi";
+                connLabel.textContent = data.mode === "Group" ? "Connected · Group mode" : "Connected on local Wi-Fi";
                 const files = data.files || [];
                 const sig = files.map((f) => f.id + ":" + f.size).join("|");
                 if (sig !== lastSignature) {
