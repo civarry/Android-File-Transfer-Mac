@@ -678,13 +678,43 @@ struct ConnectionHelperView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var hasActiveDropSession: Bool {
+        dropServer.isPhoneConnected
+            || !dropServer.activeTransfers.isEmpty
+            || !dropServer.receivedItems.isEmpty
+            || !dropServer.sharedFiles.isEmpty
+    }
+
+    private var qrBoxCaptionText: String {
+        if dropServer.isPhoneConnected && dropServer.sharingMode == .singlePhone {
+            return "Locked to 1 phone"
+        }
+        if dropServer.sharingMode == .group {
+            return "Scan to Join Group"
+        }
+        return "Scan with Phone Camera"
+    }
+
+    private var sharingModeHelperText: String {
+        if dropServer.isPhoneConnected {
+            if dropServer.sharingMode == .singlePhone {
+                let owner = dropServer.connectedPhoneName ?? "your phone"
+                return "Locked to \(owner). Switch to Group to let another phone scan this QR."
+            }
+            return "Other phones on this Wi-Fi can scan this QR to join your session."
+        }
+        return dropServer.sharingMode == .singlePhone
+            ? "Locks to the first phone that scans. Auto-expires when idle."
+            : "Multiple phones can scan and share at once. Auto-expires when idle."
+    }
+
     private var qrSetupDropStage: some View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
                 HStack(alignment: .center, spacing: 20) {
                     qrCodeBox(
                         image: dropServer.qrImage,
-                        caption: "Scan with Phone Camera"
+                        caption: qrBoxCaptionText
                     )
 
                     VStack(alignment: .leading, spacing: 11) {
@@ -696,14 +726,14 @@ struct ConnectionHelperView: View {
                                 sharingModeControl(compact: false)
                             }
 
-                            Text(
-                                dropServer.sharingMode == .singlePhone
-                                    ? "Locks to the first phone that scans. Auto-expires when idle."
-                                    : "Multiple phones can scan and share at once. Auto-expires when idle."
-                            )
-                            .font(.system(size: 11.5))
-                            .foregroundColor(WarmTheme.inkTertiary)
-                            .fixedSize(horizontal: false, vertical: true)
+                            Text(sharingModeHelperText)
+                                .font(.system(size: 11.5))
+                                .foregroundColor(
+                                    (dropServer.isPhoneConnected && dropServer.sharingMode == .singlePhone)
+                                        ? WarmTheme.accent
+                                        : WarmTheme.inkTertiary
+                                )
+                                .fixedSize(horizontal: false, vertical: true)
                         }
 
                         numberedStep(
@@ -722,17 +752,8 @@ struct ConnectionHelperView: View {
                             detail: "Photos save straight into Mac Downloads. Drop files here anytime to send to your phone."
                         )
 
-                        HStack(spacing: 8) {
-                            if !dropServer.shareURLString.isEmpty {
-                                copyableLinkPill
-                            }
-
-                            if dropServer.isPhoneConnected || !dropServer.receivedItems.isEmpty || !dropServer.sharedFiles.isEmpty {
-                                Button("Back to Transfers") {
-                                    forceShowDropQR = false
-                                }
-                                .buttonStyle(WarmSecondaryButtonStyle(height: 28, horizontalPadding: 10))
-                            }
+                        if !dropServer.shareURLString.isEmpty {
+                            copyableLinkPill
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -751,9 +772,11 @@ struct ConnectionHelperView: View {
                         .frame(width: 8, height: 8)
 
                     Text(
-                        dropServer.isRunning
-                            ? "Ready on \(dropServer.macDisplayName) · Local Wi-Fi only · Auto-expires in \(dropServer.idleMinutesRemaining ?? 5)m"
-                            : "Starting local Wi-Fi transfer..."
+                        hasActiveDropSession
+                            ? "\(dropServer.connectedSummaryTitle) · Auto-expires in \(dropServer.idleMinutesRemaining ?? 10)m"
+                            : (dropServer.isRunning
+                               ? "Ready on \(dropServer.macDisplayName) · Local Wi-Fi only · Auto-expires in \(dropServer.idleMinutesRemaining ?? 5)m"
+                               : "Starting local Wi-Fi transfer...")
                     )
                     .font(.system(size: 12.5))
                     .foregroundColor(WarmTheme.inkSecondary)
@@ -762,15 +785,27 @@ struct ConnectionHelperView: View {
 
                 Spacer()
 
-                Button {
-                    promptShareFilesToPhone()
-                } label: {
-                    HStack(spacing: 6) {
-                        MaterialIcon(.uploadFile, size: 16)
-                        Text("Send Files to Phone...")
+                if hasActiveDropSession {
+                    Button {
+                        forceShowDropQR = false
+                    } label: {
+                        HStack(spacing: 5) {
+                            MaterialIcon(.chevronLeft, size: 16)
+                            Text("Back to Transfers")
+                        }
                     }
+                    .buttonStyle(WarmSecondaryButtonStyle(height: 33, horizontalPadding: 13))
+                } else {
+                    Button {
+                        promptShareFilesToPhone()
+                    } label: {
+                        HStack(spacing: 6) {
+                            MaterialIcon(.uploadFile, size: 16)
+                            Text("Send Files to Phone...")
+                        }
+                    }
+                    .buttonStyle(WarmSecondaryButtonStyle(height: 33, horizontalPadding: 13))
                 }
-                .buttonStyle(WarmSecondaryButtonStyle(height: 33, horizontalPadding: 13))
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 14)
