@@ -104,7 +104,7 @@ struct MainView: View {
                             }
                         },
                         onOpenWireless: {
-                            wirelessSheetTab = .wifiQR
+                            wirelessSheetTab = .quickDrop
                         },
                         onOpenApps: {
                             isAppsSheetPresented = true

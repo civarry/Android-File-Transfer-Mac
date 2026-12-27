@@ -4,8 +4,8 @@ import UniformTypeIdentifiers
 
 enum ConnectionTab: String, CaseIterable, Identifiable {
     case usb = "USB"
-    case wifiQR = "Wi-Fi QR"
-    case quickDrop = "Quick Drop"
+    case quickDrop = "Camera QR"
+    case wifiQR = "Wireless ADB"
 
     var id: String { rawValue }
 }
@@ -218,11 +218,11 @@ struct ConnectionHelperView: View {
         case .usb:
             return mode == .unauthorized
                 ? "Your phone is plugged in and waiting for permission to share files."
-                : "Plug in with a USB cable, or switch to Wi-Fi QR if you do not have a cable."
+                : "Plug in with a USB cable, or switch to Camera QR if you do not have a cable."
         case .wifiQR:
-            return "Browse all phone folders and photos wirelessly using Android's QR scanner."
+            return "Full wireless folder access. Scan inside Settings > Wireless Debugging (not the Camera app)."
         case .quickDrop:
-            return "Scan with your normal Camera app to send or receive files. No phone setup needed."
+            return "Scan with your normal phone Camera app to send or receive files. No setup needed."
         }
     }
 
@@ -364,7 +364,7 @@ struct ConnectionHelperView: View {
             HStack(alignment: .center, spacing: 20) {
                 qrCodeBox(
                     image: wirelessManager.qrImage,
-                    caption: "Pair device with QR code"
+                    caption: "Settings scanner only (not Camera)"
                 )
 
                 VStack(alignment: .leading, spacing: 12) {
@@ -388,8 +388,8 @@ struct ConnectionHelperView: View {
                         number: "3",
                         tint: WarmTheme.accentSoft,
                         ink: WarmTheme.accent,
-                        title: "Tap \"Pair device with QR code\"",
-                        detail: "Point your phone at this QR code. Next time, your phone reconnects automatically."
+                        title: "Tap \"Pair device with QR code\" inside Settings",
+                        detail: "Use that built-in scanner (not your normal Camera app) to scan this QR. Next time it reconnects automatically."
                     )
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

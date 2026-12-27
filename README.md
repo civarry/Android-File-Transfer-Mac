@@ -65,8 +65,8 @@ The app walks you through this automatically if your phone is unplugged or waiti
 
 Open the app without plugging in a cable (or click **Wi-Fi QR & Drop** in the sidebar anytime) and choose between two built-in wireless modes:
 
-- **Wi-Fi QR (Full App Wirelessly, Android 11+)**: Open **Settings > Developer Options > Wireless Debugging > Pair device with QR code** on your phone and scan the QR shown on your Mac. The app discovers your phone over local Wi-Fi, pairs automatically, and gives you the full folder browser, photo thumbnails, preview, and auto-reconnect on future visits (plus a 6-digit pairing code option).
-- **Quick Drop (Zero Phone Setup)**: Point your phone's normal Camera app at the QR code to open a private transfer page on your home Wi-Fi. Send photos and videos straight into your Mac Downloads folder, or drop files onto the Mac window to download them on your phone. Nothing leaves your local Wi-Fi network.
+- **Camera QR (Zero Phone Setup, Default Wireless Mode)**: Point your phone's normal Camera or QR scanner at the QR code to open a private transfer page on your home Wi-Fi. Send photos and videos straight into your Mac Downloads folder, or drop files onto the Mac window to download them on your phone. Nothing leaves your local Wi-Fi network.
+- **Wireless ADB (Full App Wirelessly, Android 11+)**: Open **Settings > Developer Options > Wireless Debugging > Pair device with QR code** on your phone (do not use the normal Camera app for this QR) and scan the code shown on your Mac. The app discovers your phone over local Wi-Fi, pairs automatically, and gives you the full folder browser, photo thumbnails, preview, and auto-reconnect on future visits (plus a 6-digit pairing code option).
 
 <img src="docs/screenshots/wifi-qr-dark.png" alt="Wireless QR pairing screen for connecting Android over Wi-Fi without a USB cable" width="760">
 

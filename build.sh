@@ -91,6 +91,9 @@ cat > "$CONTENTS_DIR/Info.plist" << EOF
 </plist>
 EOF
 
+echo "Ad-hoc signing .app bundle for macOS Firewall & Local Network persistence..."
+codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
+
 echo "Creating macOS installer DMG..."
 rm -rf "$DMG_STAGING" "$DMG_PATH"
 mkdir -p "$DMG_STAGING"
