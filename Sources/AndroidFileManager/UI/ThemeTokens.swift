@@ -44,11 +44,8 @@ enum WarmTheme {
         dark: NSColor(srgbRed: 242 / 255.0, green: 100 / 255.0, blue: 100 / 255.0, alpha: 0.16)
     )
 
-    static let selectionBarBackground = adaptive(light: 0x20222A, dark: 0x262933)
-    static let selectionBarBorder = adaptive(
-        light: NSColor(white: 1.0, alpha: 0.12),
-        dark: NSColor(srgbRed: 0x3A / 255.0, green: 0x3E / 255.0, blue: 0x4A / 255.0, alpha: 1)
-    )
+    static let selectionBarBackground = adaptive(light: 0xFFFFFF, dark: 0x252832)
+    static let selectionBarBorder = adaptive(light: 0xD2CCC1, dark: 0x3E4352)
 
     // MARK: - File Type Badge Palettes
 

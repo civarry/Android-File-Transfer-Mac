@@ -853,140 +853,34 @@ struct FileBrowserView: View {
         let saveLabel = count == 1 ? "Save to Mac" : "Save \(count) to Mac"
         let singlePreviewFile: FileItem? = (count == 1 && !selectedItems[0].isDirectory) ? selectedItems[0] : nil
 
-        return HStack(spacing: 6) {
-            ViewThatFits(in: .horizontal) {
-                Text("\(count) selected\(sizePart)")
-                    .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
-                    .foregroundColor(Color(red: 0.96, green: 0.97, blue: 0.98))
-                    .fixedSize()
-                Text("\(count) selected")
-                    .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
-                    .foregroundColor(Color(red: 0.96, green: 0.97, blue: 0.98))
-                    .fixedSize()
-            }
-            .contentTransition(.numericText())
-
-            Spacer(minLength: 4)
-
-            if count < visibleFiles.count {
-                Button {
-                    selectAllVisible()
-                } label: {
-                    Text("Select All")
-                        .font(.system(size: 12, weight: .semibold))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 9)
-                        .frame(height: 30)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Color.white.opacity(0.14))
-                        )
-                }
-                .buttonStyle(.plain)
-            }
-
-            Button {
+        return SelectionActionBarView(
+            count: count,
+            totalCount: visibleFiles.count,
+            sizeSuffix: sizePart,
+            saveLabel: saveLabel,
+            canPreview: singlePreviewFile != nil,
+            onClear: {
                 selectedPaths.removeAll()
-            } label: {
-                Text("Clear")
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .foregroundColor(Color.white.opacity(0.78))
-                    .padding(.horizontal, 6)
-                    .frame(height: 30)
-            }
-            .buttonStyle(.plain)
-
-            if let fileToPreview = singlePreviewFile {
-                Button {
-                    openPreview(for: fileToPreview)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "eye")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text("Preview")
-                            .lineLimit(1)
-                            .fixedSize()
-                    }
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 9)
-                    .frame(height: 30)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(Color.white.opacity(0.16))
-                    )
+            },
+            onSelectAll: {
+                selectAllVisible()
+            },
+            onPreview: {
+                if let file = singlePreviewFile {
+                    openPreview(for: file)
                 }
-                .buttonStyle(.plain)
-            }
-
-            Button {
+            },
+            onDelete: {
                 requestDelete(selectedItems)
-            } label: {
-                Text("Delete")
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .foregroundColor(Color(red: 1.0, green: 0.72, blue: 0.72))
-                    .padding(.horizontal, 9)
-                    .frame(height: 30)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(Color.white.opacity(0.12))
-                    )
-            }
-            .buttonStyle(.plain)
-
-            Button {
-                promptSaveToCustomFolder(selectedItems)
-            } label: {
-                Text("Folder...")
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 9)
-                    .frame(height: 30)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(Color.white.opacity(0.14))
-                    )
-            }
-            .buttonStyle(.plain)
-            .help("Save to a custom folder on your Mac")
-
-            Button {
+            },
+            onSaveToDownloads: {
                 let items = selectedItems
                 Task { await saveItemsToDownloads(items) }
-            } label: {
-                Text(saveLabel)
-                    .font(.system(size: 12.5, weight: .bold))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 12)
-                    .frame(height: 30)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(WarmTheme.accent)
-                    )
+            },
+            onSaveToCustomFolder: {
+                promptSaveToCustomFolder(selectedItems)
             }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(WarmTheme.selectionBarBackground)
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(WarmTheme.selectionBarBorder, lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.22), radius: 14, x: 0, y: 6)
     }
 
     private var dropOverlay: some View {
@@ -1818,6 +1712,226 @@ private func itemContextMenu(
         onDelete()
     } label: {
         Label("Delete from Phone", systemImage: "trash")
+    }
+}
+
+// MARK: - Selection Action Bar
+
+private struct SelectionActionBarView: View {
+    let count: Int
+    let totalCount: Int
+    let sizeSuffix: String
+    let saveLabel: String
+    let canPreview: Bool
+    let onClear: () -> Void
+    let onSelectAll: () -> Void
+    let onPreview: () -> Void
+    let onDelete: () -> Void
+    let onSaveToDownloads: () -> Void
+    let onSaveToCustomFolder: () -> Void
+
+    @State private var isClearHovered = false
+    @State private var isSelectAllHovered = false
+    @State private var isPreviewHovered = false
+    @State private var isDeleteHovered = false
+    @State private var isSaveHovered = false
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 10) {
+            // Left group: familiar dismiss (X) + count + Select All link
+            HStack(spacing: 8) {
+                Button(action: onClear) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(isClearHovered ? WarmTheme.inkPrimary : WarmTheme.inkSecondary)
+                        .frame(width: 26, height: 26)
+                        .background(
+                            Circle()
+                                .fill(isClearHovered ? WarmTheme.cardHover : WarmTheme.windowBackground)
+                        )
+                        .overlay(
+                            Circle()
+                                .stroke(WarmTheme.border, lineWidth: 1)
+                        )
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .onHover { isClearHovered = $0 }
+                .help("Clear selection (Esc)")
+
+                ViewThatFits(in: .horizontal) {
+                    Text("\(count) selected\(sizeSuffix)")
+                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                        .foregroundColor(WarmTheme.inkPrimary)
+                        .fixedSize()
+                    Text("\(count) selected")
+                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                        .foregroundColor(WarmTheme.inkPrimary)
+                        .fixedSize()
+                }
+                .contentTransition(.numericText())
+
+                if count < totalCount {
+                    Rectangle()
+                        .fill(WarmTheme.borderStrong)
+                        .frame(width: 1, height: 15)
+
+                    Button(action: onSelectAll) {
+                        Text("Select All")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(WarmTheme.accent)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 8)
+                            .frame(height: 28)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(isSelectAllHovered ? WarmTheme.accentSoft : Color.clear)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { isSelectAllHovered = $0 }
+                    .help("Select all items (Cmd+A)")
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            // Right group: calm secondary actions + primary Save split button
+            HStack(spacing: 4) {
+                if canPreview {
+                    Button(action: onPreview) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "eye")
+                                .font(.system(size: 12, weight: .medium))
+                            Text("Preview")
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(WarmTheme.inkPrimary)
+                        .padding(.horizontal, 10)
+                        .frame(height: 31)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isPreviewHovered ? WarmTheme.cardHover : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { isPreviewHovered = $0 }
+                    .help("Preview selected file (Spacebar)")
+                }
+
+                Button(action: onDelete) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 12, weight: .medium))
+                        Text("Delete")
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundColor(WarmTheme.danger)
+                    .padding(.horizontal, 10)
+                    .frame(height: 31)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(isDeleteHovered ? WarmTheme.dangerSoft : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { isDeleteHovered = $0 }
+                .help("Delete selected items from phone")
+
+                Rectangle()
+                    .fill(WarmTheme.borderStrong)
+                    .frame(width: 1, height: 18)
+                    .padding(.horizontal, 4)
+
+                // Primary Save split-button: click to save to Downloads, chevron to choose another folder
+                HStack(spacing: 0) {
+                    Button(action: onSaveToDownloads) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.down")
+                                .font(.system(size: 11.5, weight: .bold))
+                            Text(saveLabel)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.leading, 12)
+                        .padding(.trailing, 10)
+                        .frame(height: 32)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Save straight to your Mac Downloads folder")
+
+                    Rectangle()
+                        .fill(Color.white.opacity(0.28))
+                        .frame(width: 1, height: 16)
+
+                    ZStack {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(.white)
+                            .allowsHitTesting(false)
+
+                        Menu {
+                            Button {
+                                onSaveToDownloads()
+                            } label: {
+                                Label("Save to Downloads", systemImage: "arrow.down.circle")
+                            }
+
+                            Button {
+                                onSaveToCustomFolder()
+                            } label: {
+                                Label("Choose Folder on Mac...", systemImage: "folder.badge.plus")
+                            }
+                        } label: {
+                            Color.clear
+                                .frame(width: 28, height: 32)
+                                .contentShape(Rectangle())
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .frame(width: 28, height: 32)
+                    }
+                    .frame(width: 28, height: 32)
+                    .help("Choose where to save on your Mac")
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(isSaveHovered ? WarmTheme.accentPressed : WarmTheme.accent)
+                )
+                .onHover { isSaveHovered = $0 }
+            }
+        }
+        .padding(.leading, 11)
+        .padding(.trailing, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(WarmTheme.selectionBarBackground)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(WarmTheme.selectionBarBorder, lineWidth: 1)
+        )
+        .shadow(
+            color: Color.black.opacity(colorScheme == .dark ? 0.36 : 0.12),
+            radius: 16,
+            x: 0,
+            y: 6
+        )
     }
 }
 
