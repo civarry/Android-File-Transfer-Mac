@@ -908,10 +908,23 @@ final class LocalDropServer: ObservableObject {
             background: var(--bg);
             color: var(--ink);
             min-height: 100dvh;
-            padding: 18px 16px calc(28px + env(safe-area-inset-bottom));
+            padding: 0 16px calc(28px + env(safe-area-inset-bottom));
             max-width: 520px;
             margin: 0 auto;
             -webkit-font-smoothing: antialiased;
+          }
+
+          /* Opaque sticky top mask keeps header and tabs pinned in place with zero bleed */
+          .sticky-top {
+            position: sticky;
+            top: 0;
+            z-index: 20;
+            background: var(--bg);
+            padding-top: calc(14px + env(safe-area-inset-top));
+            padding-bottom: 12px;
+            margin: 0 -16px 4px;
+            padding-left: 16px;
+            padding-right: 16px;
           }
 
           /* Top Device Header (LocalSend clarity) */
@@ -922,8 +935,8 @@ final class LocalDropServer: ObservableObject {
             background: var(--surface);
             border: 1px solid var(--border);
             border-radius: 18px;
-            padding: 14px 16px;
-            margin-bottom: 16px;
+            padding: 12px 15px;
+            margin-bottom: 10px;
           }
 
           .mac-avatar {
@@ -973,7 +986,7 @@ final class LocalDropServer: ObservableObject {
             border: 1px solid var(--border);
             border-radius: 13px;
             padding: 4px;
-            margin-bottom: 16px;
+            margin-bottom: 0;
           }
 
           .tab-btn {
@@ -1217,29 +1230,31 @@ final class LocalDropServer: ObservableObject {
         </style>
         </head>
         <body>
-          <div class="top-card">
-            <div class="mac-avatar">
-              \(iconMac)
-            </div>
-            <div class="top-meta">
-              <h1 id="macTitle">\(safeMac)</h1>
-              <div id="connRow" class="conn-row">
-                <span class="pulse-dot"></span>
-                <span id="connLabel">Connected on local Wi-Fi</span>
+          <div class="sticky-top">
+            <div class="top-card">
+              <div class="mac-avatar">
+                \(iconMac)
+              </div>
+              <div class="top-meta">
+                <h1 id="macTitle">\(safeMac)</h1>
+                <div id="connRow" class="conn-row">
+                  <span class="pulse-dot"></span>
+                  <span id="connLabel">Connected on local Wi-Fi</span>
+                </div>
               </div>
             </div>
-          </div>
 
-          <div class="tabs" role="tablist">
-            <button id="tabSend" class="tab-btn active" onclick="switchTab('send')">
-              \(iconUpload)
-              Send to Mac
-            </button>
-            <button id="tabReceive" class="tab-btn" onclick="switchTab('receive')">
-              \(iconDownload)
-              From Mac
-              <span id="fromMacBadge" class="tab-badge">0</span>
-            </button>
+            <div class="tabs" role="tablist">
+              <button id="tabSend" class="tab-btn active" onclick="switchTab('send')">
+                \(iconUpload)
+                Send to Mac
+              </button>
+              <button id="tabReceive" class="tab-btn" onclick="switchTab('receive')">
+                \(iconDownload)
+                From Mac
+                <span id="fromMacBadge" class="tab-badge">0</span>
+              </button>
+            </div>
           </div>
 
           <!-- SEND PANEL -->

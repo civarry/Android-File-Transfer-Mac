@@ -17,6 +17,7 @@ struct ConnectionHelperView: View {
     let isADBReady: Bool
     let isChecking: Bool
     let initialTab: ConnectionTab
+    let isEmbeddedInSheet: Bool
     let onCheckAgain: () -> Void
 
     @StateObject private var wirelessManager = WirelessPairingManager()
@@ -45,6 +46,7 @@ struct ConnectionHelperView: View {
         isADBReady: Bool,
         isChecking: Bool,
         initialTab: ConnectionTab = .usb,
+        isEmbeddedInSheet: Bool = false,
         onCheckAgain: @escaping () -> Void
     ) {
         self.adbManager = adbManager
@@ -53,6 +55,7 @@ struct ConnectionHelperView: View {
         self.isADBReady = isADBReady
         self.isChecking = isChecking
         self.initialTab = initialTab
+        self.isEmbeddedInSheet = isEmbeddedInSheet
         self.onCheckAgain = onCheckAgain
         _activeTab = State(initialValue: initialTab)
     }
@@ -62,56 +65,76 @@ struct ConnectionHelperView: View {
             WarmTheme.windowBackground
                 .ignoresSafeArea()
 
-            WindowDragRegion()
-                .frame(height: WarmTheme.titlebarSafeInset)
+            if !isEmbeddedInSheet {
+                WindowDragRegion()
+                    .frame(height: WarmTheme.titlebarSafeInset)
+            }
 
-            GeometryReader { geo in
-                ScrollView {
-                    VStack(spacing: 0) {
-                        Spacer(minLength: 24)
+            VStack(spacing: 0) {
+                if !isEmbeddedInSheet {
+                    Spacer(minLength: 16)
+                }
 
-                        VStack(alignment: .leading, spacing: 20) {
-                            headerBar
+                // Fixed-height card keeps the header and tab switcher locked in place
+                // across tab switches and long file lists.
+                VStack(alignment: .leading, spacing: 0) {
+                    headerBar
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 16)
 
-                            if !isADBReady && activeTab != .quickDrop {
-                                missingADBCard
-                            } else {
-                                switch activeTab {
-                                case .usb:
-                                    usbContent
-                                case .wifiQR:
-                                    wifiQRContent
-                                case .quickDrop:
-                                    quickDropContent
-                                }
+                    Rectangle()
+                        .fill(WarmTheme.border)
+                        .frame(height: 1)
+
+                    Group {
+                        if !isADBReady && activeTab != .quickDrop {
+                            missingADBCard
+                                .padding(24)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        } else {
+                            switch activeTab {
+                            case .usb:
+                                usbContent
+                            case .wifiQR:
+                                wifiQRContent
+                            case .quickDrop:
+                                quickDropContent
                             }
                         }
-                        .padding(26)
-                        .frame(maxWidth: 710)
-                        .background(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(WarmTheme.cardBackground)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .stroke(
-                                    (activeTab == .quickDrop && isDropTargeted) ? WarmTheme.accent : WarmTheme.border,
-                                    lineWidth: (activeTab == .quickDrop && isDropTargeted) ? 2 : 1
-                                )
-                        )
-                        .shadow(color: Color.black.opacity(0.06), radius: 18, x: 0, y: 6)
-                        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-                            guard activeTab == .quickDrop else { return false }
-                            return handleDroppedProviders(providers)
-                        }
-
-                        Spacer(minLength: 32)
                     }
-                    .padding(.horizontal, 32)
-                    .padding(.top, WarmTheme.titlebarSafeInset)
-                    .frame(maxWidth: .infinity, minHeight: geo.size.height)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
+                .frame(
+                    maxWidth: isEmbeddedInSheet ? .infinity : 720,
+                    minHeight: isEmbeddedInSheet ? 440 : 516,
+                    maxHeight: isEmbeddedInSheet ? .infinity : 516
+                )
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(WarmTheme.cardBackground)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(
+                            (activeTab == .quickDrop && isDropTargeted) ? WarmTheme.accent : WarmTheme.border,
+                            lineWidth: (activeTab == .quickDrop && isDropTargeted) ? 2 : 1
+                        )
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .shadow(color: Color.black.opacity(isEmbeddedInSheet ? 0.04 : 0.07), radius: 18, x: 0, y: 6)
+                .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+                    guard activeTab == .quickDrop else { return false }
+                    return handleDroppedProviders(providers)
+                }
+
+                if !isEmbeddedInSheet {
+                    Spacer(minLength: 24)
                 }
             }
+            .padding(.horizontal, isEmbeddedInSheet ? 20 : 32)
+            .padding(.top, isEmbeddedInSheet ? 16 : WarmTheme.titlebarSafeInset)
+            .padding(.bottom, isEmbeddedInSheet ? 20 : 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onAppear {
             syncServicesForActiveTab(activeTab)
@@ -172,6 +195,7 @@ struct ConnectionHelperView: View {
                     Text(headerSubtitle)
                         .font(.system(size: 13))
                         .foregroundColor(WarmTheme.inkSecondary)
+                        .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -180,6 +204,7 @@ struct ConnectionHelperView: View {
 
             modeSwitcher
         }
+        .frame(height: 54)
     }
 
     private var headerSymbol: MaterialSymbol {
@@ -224,7 +249,7 @@ struct ConnectionHelperView: View {
                 ? "Your phone is plugged in and waiting for permission to share files."
                 : "Plug in with a USB cable, or switch to Camera QR if you do not have a cable."
         case .wifiQR:
-            return "Full wireless folder access. Scan inside Settings > Wireless Debugging (not the Camera app)."
+            return "Full wireless folder access. Scan inside Settings > Wireless Debugging."
         case .quickDrop:
             return "Scan with your normal phone Camera app to send or receive files. No setup needed."
         }
@@ -270,64 +295,73 @@ struct ConnectionHelperView: View {
     // MARK: - Tab 1: USB Cable
 
     private var usbContent: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .top, spacing: 14) {
-                if mode == .unauthorized {
-                    StepCard(
-                        stepNumber: 1,
-                        isDone: true,
-                        isHighlighted: false,
-                        title: "Cable plugged in",
-                        description: "We see your phone connected by USB. Keep your phone screen unlocked."
-                    )
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(alignment: .top, spacing: 14) {
+                        if mode == .unauthorized {
+                            StepCard(
+                                stepNumber: 1,
+                                isDone: true,
+                                isHighlighted: false,
+                                title: "Cable plugged in",
+                                description: "We see your phone connected by USB. Keep your phone screen unlocked."
+                            )
 
-                    StepCard(
-                        stepNumber: 2,
-                        isDone: false,
-                        isHighlighted: true,
-                        title: "Tap \"Allow\" on your phone screen",
-                        description: "A popup appeared on your phone asking to allow this Mac. Tap Allow to open your files."
-                    )
-                } else {
-                    StepCard(
-                        stepNumber: 1,
-                        isDone: false,
-                        isHighlighted: true,
-                        title: "Plug your Android phone into this Mac",
-                        description: "Connect your phone directly to your Mac using a USB cable that transfers data."
-                    )
+                            StepCard(
+                                stepNumber: 2,
+                                isDone: false,
+                                isHighlighted: true,
+                                title: "Tap \"Allow\" on your phone screen",
+                                description: "A popup appeared on your phone asking to allow this Mac. Tap Allow to open your files."
+                            )
+                        } else {
+                            StepCard(
+                                stepNumber: 1,
+                                isDone: false,
+                                isHighlighted: true,
+                                title: "Plug your Android phone into this Mac",
+                                description: "Connect your phone directly to your Mac using a USB cable that transfers data."
+                            )
 
-                    StepCard(
-                        stepNumber: 2,
-                        isDone: false,
-                        isHighlighted: false,
-                        title: "Unlock your phone screen",
-                        description: "Once plugged in and unlocked, your phone folders will open here automatically."
-                    )
+                            StepCard(
+                                stepNumber: 2,
+                                isDone: false,
+                                isHighlighted: false,
+                                title: "Unlock your phone screen",
+                                description: "Once plugged in and unlocked, your phone folders will open here automatically."
+                            )
+                        }
+                    }
+
+                    disclosureCard(
+                        title: mode == .unauthorized
+                            ? "Don't see the popup on your phone?"
+                            : "Phone plugged in, but nothing happening?",
+                        isExpanded: $showHelpSteps
+                    ) {
+                        if mode == .unauthorized {
+                            helpLine(number: "1", text: "Unlock your phone and look for an \"Allow USB debugging?\" message.")
+                            helpLine(number: "2", text: "Check \"Always allow from this computer\" so you only have to tap Allow once.")
+                            helpLine(number: "3", text: "If no popup appears, unplug the USB cable for 2 seconds and plug it back in.")
+                        } else {
+                            Text("Turn on USB file access once on your Android phone:")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(WarmTheme.inkSecondary)
+                                .padding(.bottom, 2)
+
+                            helpLine(number: "1", text: "Open Settings on your phone and tap About Phone.")
+                            helpLine(number: "2", text: "Tap Build Number 7 times until your phone says Developer Options is turned on.")
+                            helpLine(number: "3", text: "Go back to Settings > System > Developer Options and turn on USB Debugging.")
+                        }
+                    }
                 }
+                .padding(.horizontal, 24)
+                .padding(.top, 20)
+                .padding(.bottom, 14)
             }
 
-            disclosureCard(
-                title: mode == .unauthorized
-                    ? "Don't see the popup on your phone?"
-                    : "Phone plugged in, but nothing happening?",
-                isExpanded: $showHelpSteps
-            ) {
-                if mode == .unauthorized {
-                    helpLine(number: "1", text: "Unlock your phone and look for an \"Allow USB debugging?\" message.")
-                    helpLine(number: "2", text: "Check \"Always allow from this computer\" so you only have to tap Allow once.")
-                    helpLine(number: "3", text: "If no popup appears, unplug the USB cable for 2 seconds and plug it back in.")
-                } else {
-                    Text("Turn on USB file access once on your Android phone:")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundColor(WarmTheme.inkSecondary)
-                        .padding(.bottom, 2)
-
-                    helpLine(number: "1", text: "Open Settings on your phone and tap About Phone.")
-                    helpLine(number: "2", text: "Tap Build Number 7 times until your phone says Developer Options is turned on.")
-                    helpLine(number: "3", text: "Go back to Settings > System > Developer Options and turn on USB Debugging.")
-                }
-            }
+            Rectangle().fill(WarmTheme.border).frame(height: 1)
 
             HStack(spacing: 12) {
                 HStack(spacing: 8) {
@@ -357,104 +391,115 @@ struct ConnectionHelperView: View {
                 .buttonStyle(WarmSecondaryButtonStyle(height: 33, horizontalPadding: 13))
                 .disabled(isChecking)
             }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 14)
         }
     }
 
     // MARK: - Tab 2: Wi-Fi QR (Android 11+ Wireless Debugging)
 
     private var wifiQRContent: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .center, spacing: 20) {
-                qrCodeBox(
-                    image: wirelessManager.qrImage,
-                    caption: "Settings scanner only (not Camera)"
-                )
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(alignment: .center, spacing: 20) {
+                        qrCodeBox(
+                            image: wirelessManager.qrImage,
+                            caption: "Settings scanner only (not Camera)"
+                        )
 
-                VStack(alignment: .leading, spacing: 12) {
-                    numberedStep(
-                        number: "1",
-                        tint: WarmTheme.accentSoft,
-                        ink: WarmTheme.accent,
-                        title: "Connect to the same Wi-Fi",
-                        detail: "Make sure this Mac and your Android phone are on the same home Wi-Fi network."
-                    )
+                        VStack(alignment: .leading, spacing: 12) {
+                            numberedStep(
+                                number: "1",
+                                tint: WarmTheme.accentSoft,
+                                ink: WarmTheme.accent,
+                                title: "Connect to the same Wi-Fi",
+                                detail: "Make sure this Mac and your Android phone are on the same home Wi-Fi network."
+                            )
 
-                    numberedStep(
-                        number: "2",
-                        tint: WarmTheme.accentSoft,
-                        ink: WarmTheme.accent,
-                        title: "Open Wireless Debugging on your phone",
-                        detail: "Go to Settings > Developer Options > Wireless Debugging and turn it on."
-                    )
+                            numberedStep(
+                                number: "2",
+                                tint: WarmTheme.accentSoft,
+                                ink: WarmTheme.accent,
+                                title: "Open Wireless Debugging on your phone",
+                                detail: "Go to Settings > Developer Options > Wireless Debugging and turn it on."
+                            )
 
-                    numberedStep(
-                        number: "3",
-                        tint: WarmTheme.accentSoft,
-                        ink: WarmTheme.accent,
-                        title: "Tap \"Pair device with QR code\" inside Settings",
-                        detail: "Use that built-in scanner (not your normal Camera app) to scan this QR. Next time it reconnects automatically."
-                    )
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+                            numberedStep(
+                                number: "3",
+                                tint: WarmTheme.accentSoft,
+                                ink: WarmTheme.accent,
+                                title: "Tap \"Pair device with QR code\" inside Settings",
+                                detail: "Use that built-in scanner (not your normal Camera app) to scan this QR. Next time it reconnects automatically."
+                            )
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
 
-            if case .error(let msg) = wirelessManager.state {
-                HStack(alignment: .top, spacing: 9) {
-                    MaterialIcon(.warningFill, size: 16)
-                        .foregroundColor(WarmTheme.danger)
-                        .padding(.top, 1)
-                    Text(msg)
-                        .font(.system(size: 12.5))
-                        .foregroundColor(WarmTheme.inkPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                }
-                .padding(11)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(WarmTheme.dangerSoft)
-                )
-            }
+                    if case .error(let msg) = wirelessManager.state {
+                        HStack(alignment: .top, spacing: 9) {
+                            MaterialIcon(.warningFill, size: 16)
+                                .foregroundColor(WarmTheme.danger)
+                                .padding(.top, 1)
+                            Text(msg)
+                                .font(.system(size: 12.5))
+                                .foregroundColor(WarmTheme.inkPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(11)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(WarmTheme.dangerSoft)
+                        )
+                    }
 
-            disclosureCard(
-                title: "Prefer typing a 6-digit pairing code instead?",
-                isExpanded: $showManualCode
-            ) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("On your phone, tap \"Pair device with pairing code\" under Wireless Debugging:")
-                        .font(.system(size: 12.5))
-                        .foregroundColor(WarmTheme.inkSecondary)
+                    disclosureCard(
+                        title: "Prefer typing a 6-digit pairing code instead?",
+                        isExpanded: $showManualCode
+                    ) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("On your phone, tap \"Pair device with pairing code\" under Wireless Debugging:")
+                                .font(.system(size: 12.5))
+                                .foregroundColor(WarmTheme.inkSecondary)
 
-                    HStack(spacing: 8) {
-                        TextField("IP address & port (e.g. 192.168.1.24:37421)", text: $manualHostPort)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 12.5).monospacedDigit())
-                            .padding(.horizontal, 10)
-                            .frame(height: 32)
-                            .background(RoundedRectangle(cornerRadius: 7).fill(WarmTheme.cardBackground))
-                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(WarmTheme.borderStrong, lineWidth: 1))
+                            HStack(spacing: 8) {
+                                TextField("IP address & port (e.g. 192.168.1.24:37421)", text: $manualHostPort)
+                                    .textFieldStyle(.plain)
+                                    .font(.system(size: 12.5).monospacedDigit())
+                                    .padding(.horizontal, 10)
+                                    .frame(height: 32)
+                                    .background(RoundedRectangle(cornerRadius: 7).fill(WarmTheme.cardBackground))
+                                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(WarmTheme.borderStrong, lineWidth: 1))
 
-                        TextField("6-digit code", text: $manualPairingCode)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 12.5).monospacedDigit())
-                            .padding(.horizontal, 10)
-                            .frame(width: 112, height: 32)
-                            .background(RoundedRectangle(cornerRadius: 7).fill(WarmTheme.cardBackground))
-                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(WarmTheme.borderStrong, lineWidth: 1))
+                                TextField("6-digit code", text: $manualPairingCode)
+                                    .textFieldStyle(.plain)
+                                    .font(.system(size: 12.5).monospacedDigit())
+                                    .padding(.horizontal, 10)
+                                    .frame(width: 112, height: 32)
+                                    .background(RoundedRectangle(cornerRadius: 7).fill(WarmTheme.cardBackground))
+                                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(WarmTheme.borderStrong, lineWidth: 1))
 
-                        Button("Pair") {
-                            Task {
-                                await wirelessManager.pairWithCode(
-                                    hostPort: manualHostPort,
-                                    pairingCode: manualPairingCode,
-                                    connectHostPort: manualConnectHostPort
-                                )
+                                Button("Pair") {
+                                    Task {
+                                        await wirelessManager.pairWithCode(
+                                            hostPort: manualHostPort,
+                                            pairingCode: manualPairingCode,
+                                            connectHostPort: manualConnectHostPort
+                                        )
+                                    }
+                                }
+                                .buttonStyle(WarmPrimaryButtonStyle(height: 32, horizontalPadding: 14))
                             }
                         }
-                        .buttonStyle(WarmPrimaryButtonStyle(height: 32, horizontalPadding: 14))
                     }
                 }
+                .padding(.horizontal, 24)
+                .padding(.top, 20)
+                .padding(.bottom, 14)
             }
+
+            Rectangle().fill(WarmTheme.border).frame(height: 1)
 
             HStack(spacing: 12) {
                 HStack(spacing: 8) {
@@ -479,6 +524,8 @@ struct ConnectionHelperView: View {
                 }
                 .buttonStyle(WarmSecondaryButtonStyle(height: 33, horizontalPadding: 13))
             }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 14)
         }
     }
 
@@ -512,21 +559,24 @@ struct ConnectionHelperView: View {
     }
 
     private var quickDropContent: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 0) {
             if shouldShowConnectedDropStage {
                 connectedDropStage
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985)))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.99)))
             } else {
                 qrSetupDropStage
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985)))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.99)))
             }
 
             if let err = dropServer.statusError {
                 Text(err)
                     .font(.system(size: 12.5))
                     .foregroundColor(WarmTheme.danger)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 12)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.85), value: shouldShowConnectedDropStage)
         .onChange(of: dropServer.isPhoneConnected) { connected in
             if connected {
@@ -536,45 +586,52 @@ struct ConnectionHelperView: View {
     }
 
     private var qrSetupDropStage: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .center, spacing: 20) {
-                qrCodeBox(
-                    image: dropServer.qrImage,
-                    caption: "Scan with Phone Camera"
-                )
-
-                VStack(alignment: .leading, spacing: 12) {
-                    numberedStep(
-                        number: "1",
-                        tint: WarmTheme.tealSoft,
-                        ink: WarmTheme.teal,
-                        title: "Point your phone's Camera at this QR",
-                        detail: "Tap the link that pops up. Both screens switch automatically once your phone connects."
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                HStack(alignment: .center, spacing: 20) {
+                    qrCodeBox(
+                        image: dropServer.qrImage,
+                        caption: "Scan with Phone Camera"
                     )
 
-                    numberedStep(
-                        number: "2",
-                        tint: WarmTheme.tealSoft,
-                        ink: WarmTheme.teal,
-                        title: "Send photos, videos, or any file both ways",
-                        detail: "Photos from your phone save straight into Mac Downloads. Drop files here anytime to send to your phone."
-                    )
+                    VStack(alignment: .leading, spacing: 12) {
+                        numberedStep(
+                            number: "1",
+                            tint: WarmTheme.tealSoft,
+                            ink: WarmTheme.teal,
+                            title: "Point your phone's Camera at this QR",
+                            detail: "Tap the link that pops up. Both screens switch automatically once your phone connects."
+                        )
 
-                    HStack(spacing: 8) {
-                        if !dropServer.shareURLString.isEmpty {
-                            copyableLinkPill
-                        }
+                        numberedStep(
+                            number: "2",
+                            tint: WarmTheme.tealSoft,
+                            ink: WarmTheme.teal,
+                            title: "Send photos, videos, or any file both ways",
+                            detail: "Photos from your phone save straight into Mac Downloads. Drop files here anytime to send to your phone."
+                        )
 
-                        if dropServer.isPhoneConnected || !dropServer.receivedItems.isEmpty || !dropServer.sharedFiles.isEmpty {
-                            Button("Back to Transfers") {
-                                forceShowDropQR = false
+                        HStack(spacing: 8) {
+                            if !dropServer.shareURLString.isEmpty {
+                                copyableLinkPill
                             }
-                            .buttonStyle(WarmSecondaryButtonStyle(height: 28, horizontalPadding: 10))
+
+                            if dropServer.isPhoneConnected || !dropServer.receivedItems.isEmpty || !dropServer.sharedFiles.isEmpty {
+                                Button("Back to Transfers") {
+                                    forceShowDropQR = false
+                                }
+                                .buttonStyle(WarmSecondaryButtonStyle(height: 28, horizontalPadding: 10))
+                            }
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 24)
+                .padding(.top, 20)
+                .padding(.bottom, 14)
             }
+
+            Rectangle().fill(WarmTheme.border).frame(height: 1)
 
             HStack(spacing: 12) {
                 HStack(spacing: 8) {
@@ -603,113 +660,56 @@ struct ConnectionHelperView: View {
                 }
                 .buttonStyle(WarmSecondaryButtonStyle(height: 33, horizontalPadding: 13))
             }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 14)
         }
     }
 
     private var connectedDropStage: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // Live presence header pill
-            HStack(spacing: 10) {
-                Circle()
-                    .fill(dropServer.isPhoneConnected ? WarmTheme.teal : WarmTheme.accent)
-                    .frame(width: 9, height: 9)
+        VStack(alignment: .leading, spacing: 0) {
+            // Pinned top controls: presence bar + drop zone never scroll away.
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(dropServer.isPhoneConnected ? WarmTheme.teal : WarmTheme.accent)
+                        .frame(width: 9, height: 9)
 
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(
-                        dropServer.isPhoneConnected
-                            ? "\(dropServer.connectedPhoneName ?? "Phone") connected on Wi-Fi"
-                            : "Waiting for phone to stay on transfer page"
-                    )
-                    .font(.system(size: 13.5, weight: .bold))
-                    .foregroundColor(WarmTheme.inkPrimary)
-
-                    Text("Files sent from your phone save automatically to your Mac Downloads folder.")
-                        .font(.system(size: 12))
-                        .foregroundColor(WarmTheme.inkSecondary)
-                }
-
-                Spacer(minLength: 8)
-
-                Button {
-                    forceShowDropQR = true
-                } label: {
-                    HStack(spacing: 5) {
-                        MaterialIcon(.qrCode2, size: 15)
-                        Text("Show QR")
-                    }
-                }
-                .buttonStyle(WarmSecondaryButtonStyle(height: 30, horizontalPadding: 11))
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(dropServer.isPhoneConnected ? WarmTheme.tealSoft : WarmTheme.windowBackground)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(dropServer.isPhoneConnected ? WarmTheme.teal.opacity(0.35) : WarmTheme.border, lineWidth: 1)
-            )
-
-            // Active incoming upload progress rows
-            if !dropServer.activeTransfers.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Receiving from phone")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundColor(WarmTheme.accent)
-
-                    ForEach(dropServer.activeTransfers) { transfer in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(transfer.name)
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundColor(WarmTheme.inkPrimary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Spacer()
-                                Text(transfer.percentText)
-                                    .font(.system(size: 12.5, weight: .bold).monospacedDigit())
-                                    .foregroundColor(WarmTheme.accent)
-                                    .contentTransition(.numericText())
-                            }
-
-                            GeometryReader { barGeo in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(WarmTheme.border)
-                                    Capsule()
-                                        .fill(WarmTheme.accent)
-                                        .frame(width: max(barGeo.size.width * transfer.fraction, 6))
-                                }
-                            }
-                            .frame(height: 5)
-
-                            Text(transfer.progressSummary)
-                                .font(.system(size: 11.5).monospacedDigit())
-                                .foregroundColor(WarmTheme.inkSecondary)
-                        }
-                        .padding(12)
-                        .background(RoundedRectangle(cornerRadius: 11).fill(WarmTheme.windowBackground))
-                        .overlay(RoundedRectangle(cornerRadius: 11).stroke(WarmTheme.rowSelectedBorder, lineWidth: 1))
-                    }
-                }
-            }
-
-            // Send to Phone drop zone & shared list
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("Send to Phone")
-                        .font(.system(size: 12.5, weight: .bold))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(
+                            dropServer.isPhoneConnected
+                                ? "\(dropServer.connectedPhoneName ?? "Phone") connected on Wi-Fi"
+                                : "Waiting for phone to stay on transfer page"
+                        )
+                        .font(.system(size: 13.5, weight: .bold))
                         .foregroundColor(WarmTheme.inkPrimary)
-                    Spacer()
-                    if !dropServer.sharedFiles.isEmpty {
-                        Button("Clear List") {
-                            dropServer.clearSharedFiles()
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(WarmTheme.inkSecondary)
+
+                        Text("Files sent from your phone save automatically to your Mac Downloads folder.")
+                            .font(.system(size: 12))
+                            .foregroundColor(WarmTheme.inkSecondary)
                     }
+
+                    Spacer(minLength: 8)
+
+                    Button {
+                        forceShowDropQR = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            MaterialIcon(.qrCode2, size: 15)
+                            Text("Show QR")
+                        }
+                    }
+                    .buttonStyle(WarmSecondaryButtonStyle(height: 30, horizontalPadding: 11))
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(dropServer.isPhoneConnected ? WarmTheme.tealSoft : WarmTheme.windowBackground)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(dropServer.isPhoneConnected ? WarmTheme.teal.opacity(0.35) : WarmTheme.border, lineWidth: 1)
+                )
 
                 HStack(spacing: 12) {
                     MaterialIcon(.cloudUploadFill, size: 26)
@@ -732,7 +732,7 @@ struct ConnectionHelperView: View {
                     .buttonStyle(WarmPrimaryButtonStyle(height: 31, horizontalPadding: 13))
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 12)
+                .padding(.vertical, 11)
                 .background(
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
                         .fill(isDropTargeted ? WarmTheme.accentSoft : WarmTheme.windowBackground)
@@ -744,110 +744,187 @@ struct ConnectionHelperView: View {
                         )
                         .foregroundColor(isDropTargeted ? WarmTheme.accent : WarmTheme.borderStrong)
                 )
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 16)
+            .padding(.bottom, 12)
 
-                if !dropServer.sharedFiles.isEmpty {
-                    VStack(spacing: 6) {
-                        ForEach(dropServer.sharedFiles) { file in
-                            HStack(spacing: 10) {
-                                LocalFileMiniThumb(url: file.url, isImage: file.isImage, label: file.fileExtensionLabel)
+            Rectangle().fill(WarmTheme.border).frame(height: 1)
 
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(file.name)
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundColor(WarmTheme.inkPrimary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                    Text(file.formattedSize)
+            // Only the transfer item list scrolls!
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if !dropServer.activeTransfers.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Receiving from phone")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(WarmTheme.accent)
+
+                            ForEach(dropServer.activeTransfers) { transfer in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Text(transfer.name)
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundColor(WarmTheme.inkPrimary)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        Spacer()
+                                        Text(transfer.percentText)
+                                            .font(.system(size: 12.5, weight: .bold).monospacedDigit())
+                                            .foregroundColor(WarmTheme.accent)
+                                            .contentTransition(.numericText())
+                                    }
+
+                                    GeometryReader { barGeo in
+                                        ZStack(alignment: .leading) {
+                                            Capsule().fill(WarmTheme.border)
+                                            Capsule()
+                                                .fill(WarmTheme.accent)
+                                                .frame(width: max(barGeo.size.width * transfer.fraction, 6))
+                                        }
+                                    }
+                                    .frame(height: 5)
+
+                                    Text(transfer.progressSummary)
                                         .font(.system(size: 11.5).monospacedDigit())
                                         .foregroundColor(WarmTheme.inkSecondary)
                                 }
+                                .padding(12)
+                                .background(RoundedRectangle(cornerRadius: 11).fill(WarmTheme.windowBackground))
+                                .overlay(RoundedRectangle(cornerRadius: 11).stroke(WarmTheme.rowSelectedBorder, lineWidth: 1))
+                            }
+                        }
+                    }
 
+                    if !dropServer.sharedFiles.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text("Shared to Phone (\(dropServer.sharedFiles.count))")
+                                    .font(.system(size: 12.5, weight: .bold).monospacedDigit())
+                                    .foregroundColor(WarmTheme.inkPrimary)
                                 Spacer()
-
-                                if file.downloadCount > 0 {
-                                    Text("Saved on phone")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundColor(WarmTheme.teal)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
-                                        .background(Capsule().fill(WarmTheme.tealSoft))
-                                }
-
-                                Button {
-                                    dropServer.removeSharedFile(file)
-                                } label: {
-                                    MaterialIcon(.close, size: 14)
-                                        .foregroundColor(WarmTheme.inkTertiary)
-                                        .frame(width: 24, height: 24)
+                                Button("Clear List") {
+                                    dropServer.clearSharedFiles()
                                 }
                                 .buttonStyle(.plain)
-                                .help("Remove file")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(WarmTheme.inkSecondary)
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(RoundedRectangle(cornerRadius: 9).fill(WarmTheme.windowBackground))
-                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(WarmTheme.border, lineWidth: 1))
-                        }
-                    }
-                }
-            }
 
-            // Received from Phone list
-            if !dropServer.receivedItems.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("Saved to Mac Downloads (\(dropServer.receivedItems.count))")
-                            .font(.system(size: 12.5, weight: .bold).monospacedDigit())
-                            .foregroundColor(WarmTheme.teal)
-                        Spacer()
-                        Button("Clear") {
-                            dropServer.clearReceivedItems()
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(WarmTheme.inkSecondary)
-                    }
+                            LazyVStack(spacing: 6) {
+                                ForEach(dropServer.sharedFiles) { file in
+                                    HStack(spacing: 10) {
+                                        LocalFileMiniThumb(url: file.url, isImage: file.isImage, label: file.fileExtensionLabel)
 
-                    VStack(spacing: 6) {
-                        ForEach(dropServer.receivedItems.prefix(5)) { item in
-                            HStack(spacing: 10) {
-                                LocalFileMiniThumb(
-                                    url: item.savedURL,
-                                    isImage: item.isImage,
-                                    label: item.savedURL.pathExtension.uppercased()
-                                )
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(file.name)
+                                                .font(.system(size: 13, weight: .semibold))
+                                                .foregroundColor(WarmTheme.inkPrimary)
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                            Text(file.formattedSize)
+                                                .font(.system(size: 11.5).monospacedDigit())
+                                                .foregroundColor(WarmTheme.inkSecondary)
+                                        }
 
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(item.name)
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundColor(WarmTheme.inkPrimary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                    Text(item.formattedSize)
-                                        .font(.system(size: 11.5).monospacedDigit())
-                                        .foregroundColor(WarmTheme.inkSecondary)
+                                        Spacer()
+
+                                        if file.downloadCount > 0 {
+                                            Text("Saved on phone")
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .foregroundColor(WarmTheme.teal)
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 3)
+                                                .background(Capsule().fill(WarmTheme.tealSoft))
+                                        }
+
+                                        Button {
+                                            dropServer.removeSharedFile(file)
+                                        } label: {
+                                            MaterialIcon(.close, size: 14)
+                                                .foregroundColor(WarmTheme.inkTertiary)
+                                                .frame(width: 24, height: 24)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help("Remove file")
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 7)
+                                    .background(RoundedRectangle(cornerRadius: 9).fill(WarmTheme.windowBackground))
+                                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(WarmTheme.border, lineWidth: 1))
                                 }
+                            }
+                        }
+                    }
 
+                    if !dropServer.receivedItems.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text("Saved to Mac Downloads (\(dropServer.receivedItems.count))")
+                                    .font(.system(size: 12.5, weight: .bold).monospacedDigit())
+                                    .foregroundColor(WarmTheme.teal)
                                 Spacer()
-
-                                Button("Open") {
-                                    NSWorkspace.shared.open(item.savedURL)
+                                Button("Clear") {
+                                    dropServer.clearReceivedItems()
                                 }
-                                .buttonStyle(WarmSecondaryButtonStyle(height: 27, horizontalPadding: 10))
-
-                                Button("Show in Finder") {
-                                    NSWorkspace.shared.activateFileViewerSelecting([item.savedURL])
-                                }
-                                .buttonStyle(WarmSecondaryButtonStyle(height: 27, horizontalPadding: 10))
+                                .buttonStyle(.plain)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(WarmTheme.inkSecondary)
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(RoundedRectangle(cornerRadius: 9).fill(WarmTheme.windowBackground))
-                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(WarmTheme.teal.opacity(0.32), lineWidth: 1))
+
+                            LazyVStack(spacing: 6) {
+                                ForEach(dropServer.receivedItems) { item in
+                                    HStack(spacing: 10) {
+                                        LocalFileMiniThumb(
+                                            url: item.savedURL,
+                                            isImage: item.isImage,
+                                            label: item.savedURL.pathExtension.uppercased()
+                                        )
+
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(item.name)
+                                                .font(.system(size: 13, weight: .semibold))
+                                                .foregroundColor(WarmTheme.inkPrimary)
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                            Text(item.formattedSize)
+                                                .font(.system(size: 11.5).monospacedDigit())
+                                                .foregroundColor(WarmTheme.inkSecondary)
+                                        }
+
+                                        Spacer()
+
+                                        Button("Open") {
+                                            NSWorkspace.shared.open(item.savedURL)
+                                        }
+                                        .buttonStyle(WarmSecondaryButtonStyle(height: 27, horizontalPadding: 10))
+
+                                        Button("Show in Finder") {
+                                            NSWorkspace.shared.activateFileViewerSelecting([item.savedURL])
+                                        }
+                                        .buttonStyle(WarmSecondaryButtonStyle(height: 27, horizontalPadding: 10))
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 7)
+                                    .background(RoundedRectangle(cornerRadius: 9).fill(WarmTheme.windowBackground))
+                                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(WarmTheme.teal.opacity(0.32), lineWidth: 1))
+                                }
+                            }
                         }
                     }
+
+                    if dropServer.activeTransfers.isEmpty && dropServer.sharedFiles.isEmpty && dropServer.receivedItems.isEmpty {
+                        Text("No files transferred yet. Send photos from your phone or drop files above.")
+                            .font(.system(size: 12.5))
+                            .foregroundColor(WarmTheme.inkTertiary)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.vertical, 24)
+                    }
                 }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 14)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -1128,12 +1205,13 @@ struct WirelessConnectSheet: View {
                 isADBReady: adbManager.isADBReady,
                 isChecking: adbManager.isCheckingDevices,
                 initialTab: initialTab,
+                isEmbeddedInSheet: true,
                 onCheckAgain: {
                     Task { await adbManager.refreshDevices(forceMetadataRefresh: true) }
                 }
             )
         }
-        .frame(width: 780, height: 590)
+        .frame(width: 780, height: 600)
         .background(WarmTheme.windowBackground)
     }
 }
