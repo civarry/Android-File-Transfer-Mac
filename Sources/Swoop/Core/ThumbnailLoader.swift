@@ -58,7 +58,7 @@ final class ThumbnailLoader: @unchecked Sendable {
 
     private let diskCacheDirectory: URL = {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("AndroidFileTransferThumbnails", isDirectory: true)
+            .appendingPathComponent("SwoopThumbnails", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }()
@@ -263,7 +263,7 @@ enum PreviewFileCache {
         let digest = SHA256.hash(data: Data(key.utf8))
         let shortHash = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("AndroidFileTransferPreviews", isDirectory: true)
+            .appendingPathComponent("SwoopPreviews", isDirectory: true)
             .appendingPathComponent(deviceId, isDirectory: true)
             .appendingPathComponent(shortHash, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

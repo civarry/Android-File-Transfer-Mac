@@ -265,7 +265,7 @@ final class WirelessPairingManager: NSObject, ObservableObject {
     private static func friendlyNetworkError(_ raw: String) -> String {
         let lower = raw.lowercased()
         if lower.contains("no route to host") || lower.contains("network is unreachable") {
-            return "macOS blocked local Wi-Fi access. Allow Android File Transfer in System Settings > Privacy & Security > Local Network, then try again."
+            return "macOS blocked local Wi-Fi access. Allow Swoop in System Settings > Privacy & Security > Local Network, then try again."
         }
         if lower.contains("connection refused") {
             return "Could not reach your phone. Make sure Wireless Debugging is still open on your phone and both devices are on the same Wi-Fi."

@@ -2,7 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-// Renders a crisp native macOS squircle AppIcon.icns for Android File Transfer:
+// Renders a crisp native macOS squircle AppIcon.icns for Swoop:
 // Warm coral-terracotta gradient tile with a clean cream phone + bidirectional transfer arrow mark.
 
 guard CommandLine.arguments.count >= 2 else {
@@ -12,7 +12,7 @@ guard CommandLine.arguments.count >= 2 else {
 
 let outputICNS = URL(fileURLWithPath: CommandLine.arguments[1])
 let tempRoot = FileManager.default.temporaryDirectory
-    .appendingPathComponent("AFTIconGen-\(UUID().uuidString)", isDirectory: true)
+    .appendingPathComponent("SwoopIconGen-\(UUID().uuidString)", isDirectory: true)
 let iconsetDir = tempRoot.appendingPathComponent("AppIcon.iconset", isDirectory: true)
 try FileManager.default.createDirectory(at: iconsetDir, withIntermediateDirectories: true)
 

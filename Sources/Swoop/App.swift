@@ -19,7 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
-struct AndroidFileManagerApp: App {
+struct SwoopApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     @State private var showHiddenFiles = false
@@ -34,7 +34,7 @@ struct AndroidFileManagerApp: App {
     @State private var triggerDeselectAll = false
 
     var body: some Scene {
-        WindowGroup("Android File Transfer") {
+        WindowGroup("Swoop") {
             MainView(
                 showHiddenFiles: $showHiddenFiles,
                 triggerNewFolder: $triggerNewFolder,

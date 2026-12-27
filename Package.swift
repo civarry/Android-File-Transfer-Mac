@@ -2,16 +2,16 @@
 import PackageDescription
 
 let package = Package(
-    name: "AndroidFileManager",
+    name: "Swoop",
     platforms: [.macOS(.v13)],
     products: [
-        .executable(name: "AndroidFileManager", targets: ["AndroidFileManager"])
+        .executable(name: "Swoop", targets: ["Swoop"])
     ],
     targets: [
         .executableTarget(
-            name: "AndroidFileManager",
+            name: "Swoop",
             dependencies: [],
-            path: "Sources/AndroidFileManager",
+            path: "Sources/Swoop",
             resources: [
                 .copy("Resources/adb")
             ]

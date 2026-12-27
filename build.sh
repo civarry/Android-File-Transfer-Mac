@@ -1,20 +1,21 @@
 #!/bin/bash
 set -e
 
-EXEC_NAME="AndroidFileManager"
-APP_DISPLAY_NAME="Android File Transfer"
+EXEC_NAME="Swoop"
+APP_DISPLAY_NAME="Swoop"
 BUILD_DIR=".build"
 RELEASE_DIR="$BUILD_DIR/release"
 APP_BUNDLE="$RELEASE_DIR/$APP_DISPLAY_NAME.app"
-LEGACY_APP_BUNDLE="$RELEASE_DIR/$EXEC_NAME.app"
+LEGACY_APP_BUNDLE="$RELEASE_DIR/Android File Transfer.app"
+LEGACY_EXEC_BUNDLE="$RELEASE_DIR/AndroidFileManager.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
-DMG_PATH="$RELEASE_DIR/Android-File-Transfer.dmg"
+DMG_PATH="$RELEASE_DIR/Swoop.dmg"
 DMG_STAGING="$BUILD_DIR/dmg-staging"
 
 PLATFORM_TOOLS_URL="https://dl.google.com/android/repository/platform-tools-latest-darwin.zip"
-SRC_RESOURCES_DIR="Sources/AndroidFileManager/Resources"
+SRC_RESOURCES_DIR="Sources/Swoop/Resources"
 SWIFT_BUNDLE="$RELEASE_DIR/${EXEC_NAME}_${EXEC_NAME}.bundle"
 
 echo "Starting build for $APP_DISPLAY_NAME..."
@@ -40,7 +41,7 @@ echo "Generating AppIcon.icns..."
 swift scripts/generate_icon.swift "$BUILD_DIR/AppIcon.icns"
 
 echo "Creating .app bundle structure..."
-rm -rf "$APP_BUNDLE" "$LEGACY_APP_BUNDLE"
+rm -rf "$APP_BUNDLE" "$LEGACY_APP_BUNDLE" "$LEGACY_EXEC_BUNDLE" "$RELEASE_DIR/Android-File-Transfer.dmg"
 mkdir -p "$MACOS_DIR"
 mkdir -p "$RESOURCES_DIR"
 
@@ -81,7 +82,7 @@ cat > "$CONTENTS_DIR/Info.plist" << EOF
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Android File Transfer uses your local Wi-Fi network to pair with your Android phone wirelessly and transfer files without a USB cable.</string>
+    <string>Swoop uses your local Wi-Fi network to pair with your Android phone wirelessly and transfer files without a USB cable.</string>
     <key>NSBonjourServices</key>
     <array>
         <string>_adb-tls-pairing._tcp</string>

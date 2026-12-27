@@ -4,4 +4,4 @@
 *.xcworkspace
 .DS_Store
 platform-tools.zip
-Sources/AndroidFileManager/Resources/adb
+Sources/Swoop/Resources/adb

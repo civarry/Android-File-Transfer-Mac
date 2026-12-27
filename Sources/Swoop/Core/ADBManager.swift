@@ -20,7 +20,7 @@ final class ADBManager: ObservableObject {
             return mainURL
         }
         if let nestedURL = Bundle.main.resourceURL?
-            .appendingPathComponent("AndroidFileManager_AndroidFileManager.bundle/adb"),
+            .appendingPathComponent("Swoop_Swoop.bundle/adb"),
            FileManager.default.isExecutableFile(atPath: nestedURL.path) {
             return nestedURL
         }

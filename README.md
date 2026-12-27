@@ -1,19 +1,19 @@
-# Android File Transfer for Mac
+# Swoop
 
-A native macOS app for moving photos, videos, documents, and folders between your Android phone and your Mac over USB or Wi-Fi (with QR code pairing).
+A native macOS app for moving photos, videos, documents, and folders between your Android phone and your Mac over Camera QR Wi-Fi Drop or USB (formerly Android File Transfer for Mac).
 
 No cloud uploads, no Python setup, no Homebrew ADB install, and no developer jargon. ADB is bundled directly inside the app.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/camera-grid-dark.png">
-  <img src="docs/screenshots/camera-grid-light.png" alt="Android File Transfer for Mac showing Camera and Photos grid view" width="100%">
+  <img src="docs/screenshots/camera-grid-light.png" alt="Swoop showing Camera and Photos grid view on Mac" width="100%">
 </picture>
 
-## What Changed in v2 (For Existing Users)
+## What Changed in v2 (For Existing Followers)
 
-This project was originally a Python/PyQt6 script (`android_file_manager_pyqt6.py`) that required installing Homebrew, `android-platform-tools`, and Python dependencies in Terminal.
+This repo originally started as a Python/PyQt6 script (`android_file_manager_pyqt6.py`) that required installing Homebrew, `android-platform-tools`, and Python dependencies in Terminal.
 
-v2 replaces that script with a **native macOS SwiftUI app** that bundles Google's official `adb` binary inside the `.app`:
+v2 replaces that script with **Swoop**, a native macOS SwiftUI app that bundles Google's official `adb` binary inside `Swoop.app`:
 
 - **No Terminal or Homebrew needed**: Download the `.dmg`, drag to Applications, and plug in your phone.
 - **Friendly phone folders**: Opens directly to Camera & Photos instead of raw Android root paths or Unix permissions.
@@ -28,22 +28,22 @@ git checkout v1-pyqt6
 
 ## Install on Mac (Recommended)
 
-1. Download **Android-File-Transfer.dmg** from the [Releases page](https://github.com/civarry/Android-File-Transfer-Mac/releases/latest).
-2. Open the `.dmg` and drag **Android File Transfer.app** into your **Applications** folder.
-3. Open **Android File Transfer** and plug in your Android phone with a USB data cable.
+1. Download **Swoop.dmg** from the [Releases page](https://github.com/civarry/Android-File-Transfer-Mac/releases/latest).
+2. Open the `.dmg` and drag **Swoop.app** into your **Applications** folder.
+3. Open **Swoop** to scan the Camera QR code over Wi-Fi, or plug in your Android phone with a USB data cable.
 
 ### First Launch on macOS
 
 Because this free open-source app is not Apple-notarized yet, macOS may show a security prompt the first time you open it:
 
-1. Open **Applications**, **right-click** (or Control-click) **Android File Transfer**, and choose **Open**.
+1. Open **Applications**, **right-click** (or Control-click) **Swoop**, and choose **Open**.
 2. If macOS still blocks it (on macOS Sequoia), open **System Settings > Privacy & Security**, scroll down, and click **Open Anyway**.
 
 <details>
 <summary>Optional Terminal fallback (if macOS reports the downloaded app is damaged)</summary>
 
 ```bash
-xattr -cr "/Applications/Android File Transfer.app"
+xattr -cr "/Applications/Swoop.app"
 ```
 
 </details>
@@ -109,19 +109,19 @@ cd Android-File-Transfer-Mac
 
 `./build.sh` downloads Google's official macOS `adb` binary (if not already present), compiles the SwiftUI app in release mode, generates `AppIcon.icns`, and creates:
 
-- `.build/release/Android File Transfer.app` (self-contained Mac app with `adb` bundled inside)
-- `.build/release/Android-File-Transfer.dmg` (drag-to-Applications installer)
+- `.build/release/Swoop.app` (self-contained Mac app with `adb` bundled inside)
+- `.build/release/Swoop.dmg` (drag-to-Applications installer)
 
 Launch directly with:
 
 ```bash
-open ".build/release/Android File Transfer.app"
+open ".build/release/Swoop.app"
 ```
 
 ## Troubleshooting
 
 - **Phone plugged in, but not showing up**: Make sure USB Debugging is turned on in Developer Options and try a different USB cable (some charging cables do not carry data). Unlock your phone screen and tap **Allow** if prompted.
-- **Mac says the app cannot be verified**: Right-click `Android File Transfer.app` in Applications and click **Open**, or allow it in **System Settings > Privacy & Security**.
+- **Mac says the app cannot be verified**: Right-click `Swoop.app` in Applications and click **Open**, or allow it in **System Settings > Privacy & Security**.
 - **Want to browse system or hidden folders**: Press `Cmd+Shift+.` to show dotfiles, or `Cmd+Shift+G` to jump to any Android path.
 
 ## Project Structure
@@ -134,7 +134,7 @@ Android-File-Transfer-Mac/
 ├── docs/screenshots/
 ├── scripts/
 │   └── generate_icon.swift
-└── Sources/AndroidFileManager/
+└── Sources/Swoop/
     ├── App.swift
     ├── Core/
     │   ├── ADBManager.swift
@@ -149,6 +149,7 @@ Android-File-Transfer-Mac/
     │   ├── FileBrowserView.swift
     │   ├── FilePreviewModal.swift
     │   ├── MainView.swift
+    │   ├── MaterialIcons.swift
     │   ├── SidebarView.swift
     │   └── ThemeTokens.swift
     └── Resources/

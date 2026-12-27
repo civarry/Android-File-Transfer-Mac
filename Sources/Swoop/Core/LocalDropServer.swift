@@ -136,7 +136,7 @@ private final class DropStateBox: @unchecked Sendable {
         let now = Date()
 
         // 1. Existing HttpOnly session cookie (survives URL token stripping & refreshes).
-        if let rawCookie = Self.extractCookieValue(named: "aft_session", from: cookieHeader) {
+        if let rawCookie = Self.extractCookieValue(named: "swoop_session", from: cookieHeader) {
             let parts = rawCookie.split(separator: ".", maxSplits: 1)
             if parts.count == 2 {
                 let cookieToken = String(parts[0])
@@ -330,7 +330,7 @@ final class LocalDropServer: ObservableObject {
     }
 
     private var listener: NWListener?
-    private let queue = DispatchQueue(label: "com.cjcarito.AndroidFileManager.LocalDropServer", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "com.cjcarito.Swoop.LocalDropServer", qos: .userInitiated)
     private var sessionToken: String = ""
     private var port: UInt16 = 0
     private var hostIP: String = ""
@@ -773,7 +773,7 @@ final class LocalDropServer: ObservableObject {
                 let html = Self.renderNoticePage(
                     symbol: .qrCodeScanner,
                     title: "Scan the QR code on your Mac",
-                    message: "This transfer link is no longer valid. Open Android File Transfer on your Mac and scan the active QR code to connect."
+                    message: "This transfer link is no longer valid. Open Swoop on your Mac and scan the active QR code to connect."
                 )
                 sendSimpleResponse(
                     connection: connection,
@@ -785,7 +785,7 @@ final class LocalDropServer: ObservableObject {
             return
 
         case .allowed(_, let cookieVal, let isNewClaim, let resolvedLabel):
-            setCookieHeader = cookieVal.map { "aft_session=\($0); Path=/; HttpOnly; SameSite=Lax; Max-Age=3600" }
+            setCookieHeader = cookieVal.map { "swoop_session=\($0); Path=/; HttpOnly; SameSite=Lax; Max-Age=3600" }
             clientLabel = resolvedLabel
             let isMeaningful = isNewClaim || method == "POST" || path.hasPrefix("/api/download/")
             notifyClientActivity(isMeaningfulActivity: isMeaningful)
@@ -1307,7 +1307,7 @@ final class LocalDropServer: ObservableObject {
         <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
         <meta name="theme-color" content="#FAF9F7" media="(prefers-color-scheme: light)">
         <meta name="theme-color" content="#141519" media="(prefers-color-scheme: dark)">
-        <title>Send to \(safeMac)</title>
+        <title>Swoop - \(safeMac)</title>
         <style>
           :root {
             --bg: #FAF9F7;
@@ -1778,7 +1778,7 @@ final class LocalDropServer: ObservableObject {
                     \(iconDownloadLarge)
                   </div>
                   <h3>Waiting for files from Mac</h3>
-                  <p>Drag files onto the Android File Transfer window on your Mac and they will appear here automatically.</p>
+                  <p>Drag files onto the Swoop window on your Mac and they will appear here automatically.</p>
                 </div>
               </div>
             </div>
@@ -2021,7 +2021,7 @@ final class LocalDropServer: ObservableObject {
                   '<div class="empty-box">' +
                     '<div class="empty-icon">\(iconDownloadLarge)</div>' +
                     '<h3>Waiting for files from Mac</h3>' +
-                    '<p>Drag files onto the Android File Transfer window on your Mac and they will appear here automatically.</p>' +
+                    '<p>Drag files onto the Swoop window on your Mac and they will appear here automatically.</p>' +
                   '</div>';
                 return;
               }
