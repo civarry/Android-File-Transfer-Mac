@@ -12,6 +12,7 @@ enum ConnectionTab: String, CaseIterable, Identifiable {
 
 struct ConnectionHelperView: View {
     @ObservedObject var adbManager: ADBManager
+    @ObservedObject var dropServer: LocalDropServer
     let mode: HelperMode
     let isADBReady: Bool
     let isChecking: Bool
@@ -19,7 +20,6 @@ struct ConnectionHelperView: View {
     let onCheckAgain: () -> Void
 
     @StateObject private var wirelessManager = WirelessPairingManager()
-    @StateObject private var dropServer = LocalDropServer()
 
     @State private var activeTab: ConnectionTab
     @State private var showHelpSteps = false
@@ -40,6 +40,7 @@ struct ConnectionHelperView: View {
 
     init(
         adbManager: ADBManager,
+        dropServer: LocalDropServer,
         mode: HelperMode,
         isADBReady: Bool,
         isChecking: Bool,
@@ -47,6 +48,7 @@ struct ConnectionHelperView: View {
         onCheckAgain: @escaping () -> Void
     ) {
         self.adbManager = adbManager
+        self.dropServer = dropServer
         self.mode = mode
         self.isADBReady = isADBReady
         self.isChecking = isChecking
@@ -116,7 +118,11 @@ struct ConnectionHelperView: View {
         }
         .onDisappear {
             wirelessManager.stop()
-            dropServer.stop()
+            // Keep dropServer alive if a phone is already connected or files are queued
+            // so switching tabs or closing/reopening the sheet never breaks the phone's Wi-Fi session.
+            if !dropServer.isPhoneConnected && dropServer.activeTransfers.isEmpty && dropServer.sharedFiles.isEmpty {
+                dropServer.stop()
+            }
         }
         .onChange(of: activeTab) { newTab in
             showHelpSteps = false
@@ -135,9 +141,7 @@ struct ConnectionHelperView: View {
         switch tab {
         case .usb:
             wirelessManager.stop()
-            dropServer.stop()
         case .wifiQR:
-            dropServer.stop()
             wirelessManager.start(adbManager: adbManager)
         case .quickDrop:
             wirelessManager.stop()
@@ -1108,6 +1112,7 @@ struct ConnectionHelperView: View {
 /// Modal wrapper so users can open Wi-Fi QR or Quick Drop even while another phone is connected.
 struct WirelessConnectSheet: View {
     @ObservedObject var adbManager: ADBManager
+    @ObservedObject var dropServer: LocalDropServer
     let initialTab: ConnectionTab
     @Environment(\.dismiss) private var dismiss
 
@@ -1130,6 +1135,7 @@ struct WirelessConnectSheet: View {
 
             ConnectionHelperView(
                 adbManager: adbManager,
+                dropServer: dropServer,
                 mode: .unplugged,
                 isADBReady: adbManager.isADBReady,
                 isChecking: adbManager.isCheckingDevices,

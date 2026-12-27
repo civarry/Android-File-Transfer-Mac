@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MainView: View {
     @StateObject private var adbManager = ADBManager()
+    @StateObject private var dropServer = LocalDropServer()
 
     @State private var selectedDeviceID: String?
     @State private var currentPath: String = "/storage/emulated/0/DCIM/Camera"
@@ -106,6 +107,7 @@ struct MainView: View {
                         onOpenWireless: {
                             wirelessSheetTab = .quickDrop
                         },
+                        isQuickDropConnected: dropServer.isPhoneConnected,
                         onOpenApps: {
                             isAppsSheetPresented = true
                         }
@@ -136,7 +138,7 @@ struct MainView: View {
                     AppManagerSheet(adbManager: adbManager, device: device)
                 }
                 .sheet(item: $wirelessSheetTab) { tab in
-                    WirelessConnectSheet(adbManager: adbManager, initialTab: tab)
+                    WirelessConnectSheet(adbManager: adbManager, dropServer: dropServer, initialTab: tab)
                 }
                 .task(id: device.id) {
                     guard hasInitializedDevicePath != device.id else { return }
@@ -159,6 +161,7 @@ struct MainView: View {
             } else {
                 ConnectionHelperView(
                     adbManager: adbManager,
+                    dropServer: dropServer,
                     mode: helperMode,
                     isADBReady: adbManager.isADBReady,
                     isChecking: adbManager.isCheckingDevices,

@@ -8,6 +8,7 @@ struct SidebarView: View {
     let onDisconnectWireless: (Device) -> Void
     let onSelectPlace: (PhonePlace) -> Void
     let onOpenWireless: () -> Void
+    let isQuickDropConnected: Bool
     let onOpenApps: () -> Void
 
     @State private var hoveredPlace: PhonePlace?
@@ -218,6 +219,12 @@ struct SidebarView: View {
                     Text("Wi-Fi QR & Drop")
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundColor(WarmTheme.inkSecondary)
+
+                    if isQuickDropConnected {
+                        Circle()
+                            .fill(WarmTheme.teal)
+                            .frame(width: 6, height: 6)
+                    }
 
                     Spacer()
 

@@ -128,8 +128,9 @@ final class LocalDropServer: ObservableObject {
     }()
 
     var isPhoneConnected: Bool {
+        if !activeTransfers.isEmpty { return true }
         guard let last = lastPhoneSeenAt else { return false }
-        return Date().timeIntervalSince(last) < 12
+        return Date().timeIntervalSince(last) < 90
     }
 
     private var listener: NWListener?
@@ -278,10 +279,11 @@ final class LocalDropServer: ObservableObject {
         presenceTimer?.cancel()
         presenceTimer = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
                 if Task.isCancelled { break }
                 guard let self else { break }
-                if let last = self.lastPhoneSeenAt, Date().timeIntervalSince(last) >= 12 {
+                if !self.activeTransfers.isEmpty { continue }
+                if let last = self.lastPhoneSeenAt, Date().timeIntervalSince(last) >= 90 {
                     self.connectedPhoneName = nil
                     self.lastPhoneSeenAt = nil
                 }
@@ -421,6 +423,16 @@ final class LocalDropServer: ObservableObject {
                 status: "200 OK",
                 contentType: "text/html; charset=utf-8",
                 body: Data(html.utf8)
+            )
+            return
+        }
+
+        if method == "GET" && path == "/api/ping" {
+            sendSimpleResponse(
+                connection: connection,
+                status: "200 OK",
+                contentType: "application/json; charset=utf-8",
+                body: Data("{\"ok\":true}".utf8)
             )
             return
         }
@@ -697,8 +709,8 @@ final class LocalDropServer: ObservableObject {
         let chunk = (try? handle.read(upToCount: 131_072)) ?? Data()
         if chunk.isEmpty {
             try? handle.close()
-            connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
-                connection.cancel()
+            connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] _ in
+                self?.gracefulClose(connection)
             })
             return
         }
@@ -725,9 +737,25 @@ final class LocalDropServer: ObservableObject {
             + "Connection: close\r\n\r\n"
         var full = Data(header.utf8)
         full.append(body)
-        connection.send(content: full, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
-            connection.cancel()
+        connection.send(content: full, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] _ in
+            self?.gracefulClose(connection)
         })
+    }
+
+    /// Waits for the remote peer to finish reading and close cleanly instead of sending an immediate TCP RST.
+    private nonisolated func gracefulClose(_ connection: NWConnection) {
+        queue.asyncAfter(deadline: .now() + 2.5) {
+            if connection.state != .cancelled {
+                connection.cancel()
+            }
+        }
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1024) { _, _, isComplete, error in
+            if isComplete || error != nil {
+                if connection.state != .cancelled {
+                    connection.cancel()
+                }
+            }
+        }
     }
 
     // MARK: - Helpers & LocalSend-Inspired Mobile Web UI
@@ -1508,6 +1536,7 @@ final class LocalDropServer: ObservableObject {
                 const btn = document.createElement("a");
                 btn.className = "btn-save" + (isSaved ? " saved" : "");
                 btn.href = "/api/download/" + encodeURIComponent(item.id) + "?t=" + encodeURIComponent(TOKEN);
+                btn.setAttribute("download", item.name);
                 btn.textContent = isSaved ? "Saved" : "Save";
                 btn.addEventListener("click", () => {
                   savedMacIDs.add(item.id);
@@ -1536,13 +1565,24 @@ final class LocalDropServer: ObservableObject {
             }
 
             let lastSignature = "";
+            let pollInFlight = false;
+            let consecutiveFailures = 0;
+
             async function pollMac() {
+              if (pollInFlight) return;
+              pollInFlight = true;
               const connRow = document.getElementById("connRow");
               const connLabel = document.getElementById("connLabel");
+              const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+              const timer = controller ? setTimeout(() => controller.abort(), 4500) : null;
               try {
-                const res = await fetch("/api/files?t=" + encodeURIComponent(TOKEN), { cache: "no-store" });
+                const res = await fetch(
+                  "/api/files?t=" + encodeURIComponent(TOKEN),
+                  { cache: "no-store", signal: controller ? controller.signal : undefined }
+                );
                 if (!res.ok) throw new Error("status " + res.status);
                 const data = await res.json();
+                consecutiveFailures = 0;
                 connRow.classList.remove("offline");
                 connLabel.textContent = "Connected on local Wi-Fi";
                 const files = data.files || [];
@@ -1553,13 +1593,25 @@ final class LocalDropServer: ObservableObject {
                   renderMacFiles(files);
                 }
               } catch (_) {
-                connRow.classList.add("offline");
-                connLabel.textContent = "Reconnecting to Mac...";
+                consecutiveFailures += 1;
+                if (consecutiveFailures >= 3) {
+                  connRow.classList.add("offline");
+                  connLabel.textContent = "Reconnecting to Mac...";
+                }
+              } finally {
+                if (timer) clearTimeout(timer);
+                pollInFlight = false;
               }
             }
 
             pollMac();
-            setInterval(pollMac, 1500);
+            setInterval(pollMac, 2000);
+            document.addEventListener("visibilitychange", () => {
+              if (!document.hidden) pollMac();
+            });
+            window.addEventListener("focus", pollMac);
+            window.addEventListener("pageshow", pollMac);
+            window.addEventListener("online", pollMac);
           </script>
         </body>
         </html>
