@@ -3,8 +3,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum ConnectionTab: String, CaseIterable, Identifiable {
-    case usb = "USB"
     case quickDrop = "Camera QR"
+    case usb = "USB"
     case wifiQR = "Wireless ADB"
 
     var id: String { rawValue }
@@ -45,7 +45,7 @@ struct ConnectionHelperView: View {
         mode: HelperMode,
         isADBReady: Bool,
         isChecking: Bool,
-        initialTab: ConnectionTab = .usb,
+        initialTab: ConnectionTab = .quickDrop,
         isEmbeddedInSheet: Bool = false,
         onCheckAgain: @escaping () -> Void
     ) {

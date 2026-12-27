@@ -66,7 +66,9 @@ struct MainView: View {
         switch launchOptions.previewState {
         case .wifi: return .wifiQR
         case .drop: return .quickDrop
-        default: return .usb
+        case .unplugged, .unauthorized: return .usb
+        case nil:
+            return helperMode == .unauthorized ? .usb : .quickDrop
         }
     }
 
