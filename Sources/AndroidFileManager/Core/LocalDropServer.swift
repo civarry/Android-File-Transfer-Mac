@@ -842,8 +842,20 @@ final class LocalDropServer: ObservableObject {
             .replacingOccurrences(of: "\"", with: "&quot;")
     }
 
+    private nonisolated static func materialSVG(_ symbol: MaterialSymbol, size: Int) -> String {
+        "<svg width=\"\(size)\" height=\"\(size)\" viewBox=\"0 -960 960 960\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"\(symbol.svgPath)\"/></svg>"
+    }
+
     private nonisolated static func renderPhoneWebPage(token: String, macName: String) -> String {
         let safeMac = escapeHTML(macName)
+        let iconMac = materialSVG(.laptopMac, size: 24)
+        let iconUpload = materialSVG(.upload, size: 18)
+        let iconDownload = materialSVG(.download, size: 18)
+        let iconPhotos = materialSVG(.photoLibrary, size: 24)
+        let iconDocs = materialSVG(.description, size: 24)
+        let iconUploadLarge = materialSVG(.upload, size: 24)
+        let iconDownloadLarge = materialSVG(.download, size: 24)
+        let iconCheckJS = materialSVG(.check, size: 18).replacingOccurrences(of: "'", with: "\\'")
         return """
         <!DOCTYPE html>
         <html lang="en">
@@ -1207,10 +1219,7 @@ final class LocalDropServer: ObservableObject {
         <body>
           <div class="top-card">
             <div class="mac-avatar">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="2" y="4" width="20" height="14" rx="2"/>
-                <path d="M2 20h20"/>
-              </svg>
+              \(iconMac)
             </div>
             <div class="top-meta">
               <h1 id="macTitle">\(safeMac)</h1>
@@ -1223,11 +1232,11 @@ final class LocalDropServer: ObservableObject {
 
           <div class="tabs" role="tablist">
             <button id="tabSend" class="tab-btn active" onclick="switchTab('send')">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M12 19V5m0 0l-5 5m5-5l5 5"/></svg>
+              \(iconUpload)
               Send to Mac
             </button>
             <button id="tabReceive" class="tab-btn" onclick="switchTab('receive')">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M12 5v14m0 0l-5-5m5 5l5-5"/></svg>
+              \(iconDownload)
               From Mac
               <span id="fromMacBadge" class="tab-badge">0</span>
             </button>
@@ -1241,7 +1250,7 @@ final class LocalDropServer: ObservableObject {
             <div class="action-grid">
               <button class="pick-card primary" onclick="document.getElementById('mediaPicker').click()">
                 <div class="pick-icon">
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+                  \(iconPhotos)
                 </div>
                 <div>
                   <div class="pick-title">Photos &amp; Videos</div>
@@ -1251,7 +1260,7 @@ final class LocalDropServer: ObservableObject {
 
               <button class="pick-card" onclick="document.getElementById('anyPicker').click()">
                 <div class="pick-icon">
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+                  \(iconDocs)
                 </div>
                 <div>
                   <div class="pick-title">Files &amp; Docs</div>
@@ -1271,7 +1280,7 @@ final class LocalDropServer: ObservableObject {
             <div id="sendEmptyHint" class="section-card">
               <div class="empty-box">
                 <div class="empty-icon">
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19V5m0 0l-5 5m5-5l5 5"/></svg>
+                  \(iconUploadLarge)
                 </div>
                 <h3>Ready to send</h3>
                 <p>Tap Photos &amp; Videos above. Everything saves straight into your Mac's Downloads folder at full quality.</p>
@@ -1289,7 +1298,7 @@ final class LocalDropServer: ObservableObject {
               <div id="macFiles" class="queue-list">
                 <div class="empty-box">
                   <div class="empty-icon">
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14m0 0l-5-5m5 5l5-5"/></svg>
+                    \(iconDownloadLarge)
                   </div>
                   <h3>Waiting for files from Mac</h3>
                   <p>Drag files onto the Android File Transfer window on your Mac and they will appear here automatically.</p>
@@ -1456,7 +1465,7 @@ final class LocalDropServer: ObservableObject {
                     sub.className = "item-sub ok";
                     sub.textContent = "Saved to Downloads - " + fmtSize(item.size);
                     badge.className = "status-badge done";
-                    badge.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>';
+                    badge.innerHTML = '\(iconCheckJS)';
                   } else {
                     item.status = "error";
                     sub.className = "item-sub err";
@@ -1499,7 +1508,7 @@ final class LocalDropServer: ObservableObject {
               if (!files.length) {
                 container.innerHTML =
                   '<div class="empty-box">' +
-                    '<div class="empty-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14m0 0l-5-5m5 5l5-5"/></svg></div>' +
+                    '<div class="empty-icon">\(iconDownloadLarge)</div>' +
                     '<h3>Waiting for files from Mac</h3>' +
                     '<p>Drag files onto the Android File Transfer window on your Mac and they will appear here automatically.</p>' +
                   '</div>';

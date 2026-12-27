@@ -104,8 +104,7 @@ struct FilePreviewModal: View {
             if previewableFiles.count > 1 {
                 HStack(spacing: 4) {
                     Button(action: showPrevious) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 12, weight: .bold))
+                        MaterialIcon(.chevronLeft, size: 18)
                             .foregroundColor(canGoPrevious ? WarmTheme.inkPrimary : WarmTheme.inkTertiary)
                             .frame(width: 30, height: 30)
                             .background(
@@ -122,8 +121,7 @@ struct FilePreviewModal: View {
                     .help("Previous File (Left Arrow)")
 
                     Button(action: showNext) {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .bold))
+                        MaterialIcon(.chevronRight, size: 18)
                             .foregroundColor(canGoNext ? WarmTheme.inkPrimary : WarmTheme.inkTertiary)
                             .frame(width: 30, height: 30)
                             .background(
@@ -148,8 +146,7 @@ struct FilePreviewModal: View {
                             zoomScale = max(1.0, zoomScale - 0.5)
                         }
                     } label: {
-                        Image(systemName: "minus.magnifyingglass")
-                            .font(.system(size: 12, weight: .semibold))
+                        MaterialIcon(.zoomOut, size: 17)
                             .foregroundColor(zoomScale > 1.0 ? WarmTheme.inkPrimary : WarmTheme.inkTertiary)
                             .frame(width: 30, height: 30)
                             .background(
@@ -191,8 +188,7 @@ struct FilePreviewModal: View {
                             zoomScale = min(3.0, zoomScale + 0.5)
                         }
                     } label: {
-                        Image(systemName: "plus.magnifyingglass")
-                            .font(.system(size: 12, weight: .semibold))
+                        MaterialIcon(.zoomIn, size: 17)
                             .foregroundColor(zoomScale < 3.0 ? WarmTheme.inkPrimary : WarmTheme.inkTertiary)
                             .frame(width: 30, height: 30)
                             .background(
@@ -229,8 +225,7 @@ struct FilePreviewModal: View {
 
             if let error = errorMessage {
                 VStack(spacing: 12) {
-                    Image(systemName: "exclamationmark.triangle")
-                        .font(.system(size: 26))
+                    MaterialIcon(.warning, size: 30)
                         .foregroundColor(WarmTheme.danger)
                     Text("Could not load preview")
                         .font(.system(size: 15, weight: .bold))
@@ -263,13 +258,13 @@ struct FilePreviewModal: View {
             if previewableFiles.count > 1 {
                 HStack {
                     if canGoPrevious {
-                        stageNavButton(systemName: "chevron.left", action: showPrevious)
+                        stageNavButton(symbol: .chevronLeft, action: showPrevious)
                     } else {
                         Spacer().frame(width: 38)
                     }
                     Spacer()
                     if canGoNext {
-                        stageNavButton(systemName: "chevron.right", action: showNext)
+                        stageNavButton(symbol: .chevronRight, action: showNext)
                     } else {
                         Spacer().frame(width: 38)
                     }
@@ -342,10 +337,9 @@ struct FilePreviewModal: View {
         )
     }
 
-    private func stageNavButton(systemName: String, action: @escaping () -> Void) -> some View {
+    private func stageNavButton(symbol: MaterialSymbol, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 15, weight: .bold))
+            MaterialIcon(symbol, size: 22)
                 .foregroundColor(.white)
                 .frame(width: 36, height: 36)
                 .background(Circle().fill(Color.black.opacity(0.50)))
@@ -363,8 +357,7 @@ struct FilePreviewModal: View {
                     NSWorkspace.shared.open(url)
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "arrow.up.forward.app")
-                            .font(.system(size: 12, weight: .semibold))
+                        MaterialIcon(.openInNew, size: 15)
                         Text(externalOpenTitle)
                     }
                 }
@@ -376,8 +369,7 @@ struct FilePreviewModal: View {
                     isConfirmingDelete = true
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "trash")
-                            .font(.system(size: 12, weight: .semibold))
+                        MaterialIcon(.delete, size: 15)
                         Text("Delete")
                     }
                     .foregroundColor(WarmTheme.danger)
@@ -392,8 +384,7 @@ struct FilePreviewModal: View {
                     onSaveToMac(item)
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "arrow.down.circle.fill")
-                            .font(.system(size: 12.5, weight: .semibold))
+                        MaterialIcon(.download, size: 16)
                         Text("Save to Mac")
                     }
                 }

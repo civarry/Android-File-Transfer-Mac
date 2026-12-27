@@ -299,8 +299,7 @@ struct FileBrowserView: View {
             HStack(spacing: 10) {
                 if canNavigateBack {
                     Button(action: navigateBack) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 13, weight: .bold))
+                        MaterialIcon(.chevronLeft, size: 18)
                             .foregroundColor(WarmTheme.inkPrimary)
                             .frame(width: 30, height: 30)
                             .background(
@@ -332,8 +331,7 @@ struct FileBrowserView: View {
                         promptSendToPhone()
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: 12, weight: .bold))
+                            MaterialIcon(.upload, size: 16)
                             Text("Send to Phone")
                         }
                     }
@@ -405,8 +403,7 @@ struct FileBrowserView: View {
     }
 
     private var breadcrumbChevron: some View {
-        Image(systemName: "chevron.right")
-            .font(.system(size: 11, weight: .semibold))
+        MaterialIcon(.chevronRight, size: 15)
             .foregroundColor(WarmTheme.inkTertiary)
     }
 
@@ -416,8 +413,7 @@ struct FileBrowserView: View {
         HStack(spacing: 9) {
             // Search input pill
             HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12.5, weight: .medium))
+                MaterialIcon(.search, size: 16)
                     .foregroundColor(WarmTheme.inkTertiary)
 
                 TextField("Find photos or files...", text: $searchQuery)
@@ -431,8 +427,7 @@ struct FileBrowserView: View {
                             searchQuery = ""
                         }
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 13))
+                        MaterialIcon(.cancelFill, size: 15)
                             .foregroundColor(WarmTheme.inkTertiary)
                     }
                     .buttonStyle(.plain)
@@ -452,27 +447,32 @@ struct FileBrowserView: View {
                     .stroke(WarmTheme.border, lineWidth: 1)
             )
 
-            // Sort menu
-            Menu {
-                ForEach(FileSortOrder.allCases) { order in
-                    Button {
-                        sortOrder = order
-                    } label: {
-                        HStack {
-                            Text(order.rawValue)
-                            if sortOrder == order {
-                                Image(systemName: "checkmark")
+            // Sort menu (Material swap_vert icon beside native borderless Menu)
+            HStack(spacing: 4) {
+                MaterialIcon(.swapVert, size: 15)
+                    .foregroundColor(WarmTheme.inkSecondary)
+
+                Menu {
+                    ForEach(FileSortOrder.allCases) { order in
+                        Button {
+                            sortOrder = order
+                        } label: {
+                            HStack {
+                                Text(order.rawValue)
+                                if sortOrder == order {
+                                    Image(systemName: "checkmark")
+                                }
                             }
                         }
                     }
+                } label: {
+                    Text(sortOrder.rawValue)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(WarmTheme.inkPrimary)
                 }
-            } label: {
-                Label(sortOrder.rawValue, systemImage: "arrow.up.arrow.down")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundColor(WarmTheme.inkPrimary)
+                .menuStyle(.borderlessButton)
+                .fixedSize()
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
             .padding(.horizontal, 10)
             .frame(height: 30)
             .background(
@@ -489,8 +489,7 @@ struct FileBrowserView: View {
                 toggleSelectAll()
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: allVisibleSelected ? "checkmark.square.fill" : "square")
-                        .font(.system(size: 12.5))
+                    MaterialIcon(allVisibleSelected ? .checkBoxFill : .checkBoxBlank, size: 16)
                         .foregroundColor(allVisibleSelected ? WarmTheme.accent : WarmTheme.inkSecondary)
                     Text(allVisibleSelected ? "Deselect All" : "Select All (\(visibleFiles.count))")
                         .font(.system(size: 12.5, weight: .medium).monospacedDigit())
@@ -531,8 +530,8 @@ struct FileBrowserView: View {
 
     private var viewModeSwitcher: some View {
         HStack(spacing: 2) {
-            viewModeButton(mode: .grid, icon: "square.grid.2x2", label: "Grid")
-            viewModeButton(mode: .list, icon: "list.bullet", label: "List")
+            viewModeButton(mode: .grid, symbol: .gridView, label: "Grid")
+            viewModeButton(mode: .list, symbol: .viewList, label: "List")
         }
         .padding(2)
         .frame(height: 30)
@@ -546,7 +545,7 @@ struct FileBrowserView: View {
         )
     }
 
-    private func viewModeButton(mode: FileViewMode, icon: String, label: String) -> some View {
+    private func viewModeButton(mode: FileViewMode, symbol: MaterialSymbol, label: String) -> some View {
         let isActive = viewMode == mode
         return Button {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
@@ -555,8 +554,7 @@ struct FileBrowserView: View {
             }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 11.5, weight: .semibold))
+                MaterialIcon(symbol, size: 15)
                 Text(label)
                     .font(.system(size: 12, weight: isActive ? .semibold : .medium))
                     .lineLimit(1)
@@ -641,7 +639,7 @@ struct FileBrowserView: View {
     }
 
     private var gridStage: some View {
-        let columns = [GridItem(.adaptive(minimum: 158, maximum: 210), spacing: 14)]
+        let columns = [GridItem(.adaptive(minimum: 166, maximum: 220), spacing: 14)]
         return ScrollView {
             LazyVGrid(columns: columns, spacing: 14) {
                 ForEach(visibleFiles) { item in
@@ -686,7 +684,7 @@ struct FileBrowserView: View {
     private var skeletonStage: some View {
         Group {
             if viewMode == .grid {
-                let columns = [GridItem(.adaptive(minimum: 158, maximum: 210), spacing: 14)]
+                let columns = [GridItem(.adaptive(minimum: 166, maximum: 220), spacing: 14)]
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 14) {
                         ForEach(0..<12, id: \.self) { _ in
@@ -771,9 +769,11 @@ struct FileBrowserView: View {
                 Circle()
                     .fill(WarmTheme.accentSoft)
                     .frame(width: 54, height: 54)
-                Image(systemName: isFiltered ? "magnifyingglass" : (breadcrumbs.count > 1 ? "folder" : (activePlace?.systemImage ?? "folder")))
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundColor(WarmTheme.accent)
+                MaterialIcon(
+                    isFiltered ? .search : (breadcrumbs.count > 1 ? .folder : (activePlace?.materialIcon ?? .folder)),
+                    size: 26
+                )
+                .foregroundColor(WarmTheme.accent)
             }
 
             VStack(spacing: 5) {
@@ -802,8 +802,7 @@ struct FileBrowserView: View {
                     promptSendToPhone()
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 12, weight: .bold))
+                        MaterialIcon(.upload, size: 16)
                         Text("Send to Phone")
                     }
                 }
@@ -820,8 +819,7 @@ struct FileBrowserView: View {
                 Circle()
                     .fill(WarmTheme.dangerSoft)
                     .frame(width: 52, height: 52)
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 22, weight: .medium))
+                MaterialIcon(.warning, size: 26)
                     .foregroundColor(WarmTheme.danger)
             }
 
@@ -889,8 +887,7 @@ struct FileBrowserView: View {
                 .ignoresSafeArea()
 
             VStack(spacing: 10) {
-                Image(systemName: "arrow.up.doc.fill")
-                    .font(.system(size: 32, weight: .semibold))
+                MaterialIcon(.cloudUploadFill, size: 38)
                     .foregroundColor(WarmTheme.accent)
 
                 Text("Drop to send to \(breadcrumbs.last?.title ?? "Phone")")
@@ -1420,13 +1417,11 @@ private struct FileThumbnailView: View {
                 .fill(palette.background)
 
             if item.isDirectory {
-                Image(systemName: "folder.fill")
-                    .font(.system(size: isLargeGrid ? 34 : 17, weight: .semibold))
+                MaterialIcon(.folderFill, size: isLargeGrid ? 42 : 21)
                     .foregroundColor(palette.foreground)
             } else {
                 VStack(spacing: isLargeGrid ? 4 : 1) {
-                    Image(systemName: item.badgeKind.systemImage)
-                        .font(.system(size: isLargeGrid ? 24 : 11, weight: .semibold))
+                    MaterialIcon(item.badgeKind.materialIcon, size: isLargeGrid ? 28 : 15)
                     Text(item.badgeLabel)
                         .font(.system(size: isLargeGrid ? 11 : 9, weight: .bold))
                         .lineLimit(1)
@@ -1529,9 +1524,7 @@ private struct FileItemGridCard: View {
             HStack(spacing: 6) {
                 if !item.isDirectory {
                     Button(action: onPreview) {
-                        Image(systemName: "eye")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .frame(width: 14)
+                        MaterialIcon(.visibility, size: 16)
                     }
                     .buttonStyle(WarmRowActionButtonStyle())
                     .help("Preview")
@@ -1621,9 +1614,8 @@ private struct FileItemCardRow: View {
             HStack(spacing: 6) {
                 if !item.isDirectory {
                     Button(action: onPreview) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "eye")
-                                .font(.system(size: 11.5, weight: .semibold))
+                        HStack(spacing: 5) {
+                            MaterialIcon(.visibility, size: 15)
                             Text("Preview")
                         }
                     }
@@ -1744,8 +1736,7 @@ private struct SelectionActionBarView: View {
             // Left group: familiar dismiss (X) + count + Select All link
             HStack(spacing: 8) {
                 Button(action: onClear) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .bold))
+                    MaterialIcon(.close, size: 15)
                         .foregroundColor(isClearHovered ? WarmTheme.inkPrimary : WarmTheme.inkSecondary)
                         .frame(width: 26, height: 26)
                         .background(
@@ -1806,8 +1797,7 @@ private struct SelectionActionBarView: View {
                 if canPreview {
                     Button(action: onPreview) {
                         HStack(spacing: 5) {
-                            Image(systemName: "eye")
-                                .font(.system(size: 12, weight: .medium))
+                            MaterialIcon(.visibility, size: 16)
                             Text("Preview")
                                 .lineLimit(1)
                                 .fixedSize()
@@ -1829,8 +1819,7 @@ private struct SelectionActionBarView: View {
 
                 Button(action: onDelete) {
                     HStack(spacing: 5) {
-                        Image(systemName: "trash")
-                            .font(.system(size: 12, weight: .medium))
+                        MaterialIcon(.delete, size: 16)
                         Text("Delete")
                             .lineLimit(1)
                             .fixedSize()
@@ -1858,8 +1847,7 @@ private struct SelectionActionBarView: View {
                 HStack(spacing: 0) {
                     Button(action: onSaveToDownloads) {
                         HStack(spacing: 6) {
-                            Image(systemName: "arrow.down")
-                                .font(.system(size: 11.5, weight: .bold))
+                            MaterialIcon(.download, size: 16)
                             Text(saveLabel)
                                 .lineLimit(1)
                                 .fixedSize()
@@ -1879,8 +1867,7 @@ private struct SelectionActionBarView: View {
                         .frame(width: 1, height: 16)
 
                     ZStack {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .bold))
+                        MaterialIcon(.keyboardArrowDown, size: 18)
                             .foregroundColor(.white)
                             .allowsHitTesting(false)
 
@@ -1978,8 +1965,7 @@ private struct TransferToastBanner: View {
                 EmptyView()
             } else {
                 Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .bold))
+                    MaterialIcon(.close, size: 15)
                         .foregroundColor(WarmTheme.inkTertiary)
                         .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
@@ -2009,8 +1995,7 @@ private struct TransferToastBanner: View {
                 Circle()
                     .fill(WarmTheme.accentSoft)
                     .frame(width: 32, height: 32)
-                Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 14, weight: .semibold))
+                MaterialIcon(.sync, size: 18)
                     .foregroundColor(WarmTheme.accent)
             }
         case .success:
@@ -2020,8 +2005,7 @@ private struct TransferToastBanner: View {
                 Circle()
                     .fill(WarmTheme.dangerSoft)
                     .frame(width: 32, height: 32)
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 14, weight: .semibold))
+                MaterialIcon(.warningFill, size: 18)
                     .foregroundColor(WarmTheme.danger)
             }
         }

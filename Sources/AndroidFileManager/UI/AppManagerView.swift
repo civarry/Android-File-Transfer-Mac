@@ -90,8 +90,7 @@ struct AppManagerSheet: View {
                 promptInstallAPK()
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "plus.app")
-                        .font(.system(size: 12.5, weight: .semibold))
+                    MaterialIcon(.installMobile, size: 16)
                     Text("Install APK from Mac...")
                 }
             }
@@ -112,8 +111,7 @@ struct AppManagerSheet: View {
     private var searchBar: some View {
         HStack(spacing: 10) {
             HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12.5))
+                MaterialIcon(.search, size: 16)
                     .foregroundColor(WarmTheme.inkTertiary)
 
                 TextField("Search installed apps...", text: $searchQuery)
@@ -125,8 +123,7 @@ struct AppManagerSheet: View {
                     Button {
                         searchQuery = ""
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 13))
+                        MaterialIcon(.cancelFill, size: 15)
                             .foregroundColor(WarmTheme.inkTertiary)
                     }
                     .buttonStyle(.plain)
@@ -151,8 +148,7 @@ struct AppManagerSheet: View {
             Button {
                 Task { await loadPackages() }
             } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 12, weight: .semibold))
+                MaterialIcon(.refresh, size: 16)
                     .foregroundColor(WarmTheme.inkSecondary)
                     .frame(width: 30, height: 30)
                     .background(
@@ -251,13 +247,12 @@ struct AppManagerSheet: View {
                 Button {
                     statusBanner = nil
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
+                    MaterialIcon(.close, size: 14)
                         .foregroundColor(WarmTheme.inkTertiary)
                 }
                 .buttonStyle(.plain)
             case .error(let message):
-                Image(systemName: "exclamationmark.triangle.fill")
+                MaterialIcon(.warningFill, size: 17)
                     .foregroundColor(WarmTheme.danger)
                 Text(message)
                     .font(.system(size: 12.5))
@@ -267,8 +262,7 @@ struct AppManagerSheet: View {
                 Button {
                     statusBanner = nil
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
+                    MaterialIcon(.close, size: 14)
                         .foregroundColor(WarmTheme.inkTertiary)
                 }
                 .buttonStyle(.plain)
@@ -389,8 +383,7 @@ private struct AppPackageRow: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(WarmTheme.tealSoft)
-                Image(systemName: package.isWebShortcut ? "globe" : "shippingbox.fill")
-                    .font(.system(size: 14, weight: .semibold))
+                MaterialIcon(package.isWebShortcut ? .language : .deployedCodeFill, size: 18)
                     .foregroundColor(WarmTheme.teal)
             }
             .frame(width: 34, height: 34)

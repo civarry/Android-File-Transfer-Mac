@@ -112,8 +112,7 @@ struct SidebarView: View {
                         .truncationMode(.tail)
 
                     if activeDevice.isWireless {
-                        Image(systemName: "wifi")
-                            .font(.system(size: 10.5, weight: .semibold))
+                        MaterialIcon(.wifi, size: 14)
                             .foregroundColor(WarmTheme.teal)
                             .help("Connected over Wi-Fi")
                     }
@@ -132,8 +131,7 @@ struct SidebarView: View {
                 Button {
                     onDisconnectWireless(activeDevice)
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 13))
+                    MaterialIcon(.cancelFill, size: 16)
                         .foregroundColor(WarmTheme.inkTertiary)
                 }
                 .buttonStyle(.plain)
@@ -141,8 +139,7 @@ struct SidebarView: View {
             }
 
             if showSwitcherChevron {
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 10.5, weight: .semibold))
+                MaterialIcon(.unfoldMore, size: 16)
                     .foregroundColor(WarmTheme.inkTertiary)
             }
         }
@@ -174,10 +171,9 @@ struct SidebarView: View {
             onSelectPlace(place)
         } label: {
             HStack(spacing: 9) {
-                Image(systemName: place.systemImage)
-                    .font(.system(size: 14, weight: isActive ? .semibold : .regular))
+                MaterialIcon(place.materialIcon, size: 18)
                     .foregroundColor(isActive ? WarmTheme.accent : WarmTheme.inkSecondary)
-                    .frame(width: 18, alignment: .center)
+                    .frame(width: 20, alignment: .center)
 
                 Text(place.title)
                     .font(.system(size: 13.5, weight: isActive ? .semibold : .medium))
@@ -212,9 +208,8 @@ struct SidebarView: View {
                 .padding(.bottom, 8)
 
             Button(action: onOpenWireless) {
-                HStack(spacing: 7) {
-                    Image(systemName: "qrcode")
-                        .font(.system(size: 12, weight: .semibold))
+                HStack(spacing: 8) {
+                    MaterialIcon(.qrCode2, size: 16)
                         .foregroundColor(isWirelessHovered ? WarmTheme.accent : WarmTheme.inkSecondary)
                     Text("Wi-Fi QR & Drop")
                         .font(.system(size: 12.5, weight: .medium))
@@ -228,8 +223,7 @@ struct SidebarView: View {
 
                     Spacer()
 
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                    MaterialIcon(.chevronRight, size: 15)
                         .foregroundColor(isWirelessHovered ? WarmTheme.inkPrimary : WarmTheme.inkSecondary)
                         .offset(x: isWirelessHovered && !reduceMotion ? 2 : 0)
                         .animation(.easeOut(duration: 0.14), value: isWirelessHovered)
@@ -249,9 +243,8 @@ struct SidebarView: View {
 
     private var appsFooterButton: some View {
         Button(action: onOpenApps) {
-            HStack(spacing: 7) {
-                Image(systemName: "shippingbox")
-                    .font(.system(size: 12, weight: .semibold))
+            HStack(spacing: 8) {
+                MaterialIcon(.deployedCode, size: 16)
                     .foregroundColor(isAppsHovered ? WarmTheme.accent : WarmTheme.inkSecondary)
                 Text("Apps & APK Tools")
                     .font(.system(size: 12.5, weight: .medium))
@@ -259,8 +252,7 @@ struct SidebarView: View {
 
                 Spacer()
 
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                MaterialIcon(.chevronRight, size: 15)
                     .foregroundColor(isAppsHovered ? WarmTheme.inkPrimary : WarmTheme.inkSecondary)
                     .offset(x: isAppsHovered && !reduceMotion ? 2 : 0)
                     .animation(.easeOut(duration: 0.14), value: isAppsHovered)

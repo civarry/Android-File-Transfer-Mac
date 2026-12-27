@@ -90,15 +90,15 @@ enum PhonePlace: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    var systemImage: String {
+    var materialIcon: MaterialSymbol {
         switch self {
-        case .cameraPhotos: return "photo.on.rectangle"
-        case .picturesScreenshots: return "photo.stack"
-        case .videosMovies: return "film"
-        case .downloads: return "arrow.down.circle"
-        case .documents: return "doc.text"
-        case .musicAudio: return "music.note"
-        case .allStorage: return "internaldrive"
+        case .cameraPhotos: return .photoLibrary
+        case .picturesScreenshots: return .image
+        case .videosMovies: return .movie
+        case .downloads: return .download
+        case .documents: return .description
+        case .musicAudio: return .musicNote
+        case .allStorage: return .storage
         }
     }
 
@@ -234,17 +234,17 @@ enum FileBadgeKind: Hashable, Sendable {
     case apk
     case generic
 
-    var systemImage: String {
+    var materialIcon: MaterialSymbol {
         switch self {
-        case .folder: return "folder.fill"
-        case .photo: return "photo"
-        case .video: return "film"
-        case .pdf: return "doc.richtext"
-        case .document: return "doc.text"
-        case .audio: return "music.note"
-        case .archive: return "archivebox"
-        case .apk: return "shippingbox"
-        case .generic: return "doc"
+        case .folder: return .folderFill
+        case .photo: return .image
+        case .video: return .movie
+        case .pdf: return .pictureAsPdf
+        case .document: return .description
+        case .audio: return .musicNote
+        case .archive: return .folderZip
+        case .apk: return .deployedCode
+        case .generic: return .draft
         }
     }
 }

@@ -159,8 +159,7 @@ struct ConnectionHelperView: View {
                         .fill(headerIconTint.background)
                         .frame(width: 44, height: 44)
 
-                    Image(systemName: headerIconName)
-                        .font(.system(size: 19, weight: .semibold))
+                    MaterialIcon(headerSymbol, size: 22)
                         .foregroundColor(headerIconTint.foreground)
                 }
 
@@ -183,14 +182,14 @@ struct ConnectionHelperView: View {
         }
     }
 
-    private var headerIconName: String {
+    private var headerSymbol: MaterialSymbol {
         switch activeTab {
         case .usb:
-            return mode == .unauthorized ? "hand.tap.fill" : "cable.connector"
+            return mode == .unauthorized ? .touchAppFill : .usb
         case .wifiQR:
-            return "wifi"
+            return .wifi
         case .quickDrop:
-            return "camera.viewfinder"
+            return .qrCodeScanner
         }
     }
 
@@ -351,8 +350,7 @@ struct ConnectionHelperView: View {
 
                 Button(action: onCheckAgain) {
                     HStack(spacing: 6) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 12, weight: .semibold))
+                        MaterialIcon(.refresh, size: 16)
                         Text("Check Again")
                     }
                 }
@@ -402,8 +400,7 @@ struct ConnectionHelperView: View {
 
             if case .error(let msg) = wirelessManager.state {
                 HStack(alignment: .top, spacing: 9) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 13))
+                    MaterialIcon(.warningFill, size: 16)
                         .foregroundColor(WarmTheme.danger)
                         .padding(.top, 1)
                     Text(msg)
@@ -476,8 +473,7 @@ struct ConnectionHelperView: View {
                     wirelessManager.regenerateQRCode()
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 12, weight: .semibold))
+                        MaterialIcon(.refresh, size: 16)
                         Text("New QR Code")
                     }
                 }
@@ -601,8 +597,7 @@ struct ConnectionHelperView: View {
                     promptShareFilesToPhone()
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "arrow.up.doc")
-                            .font(.system(size: 12, weight: .semibold))
+                        MaterialIcon(.uploadFile, size: 16)
                         Text("Send Files to Phone...")
                     }
                 }
@@ -639,8 +634,7 @@ struct ConnectionHelperView: View {
                     forceShowDropQR = true
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "qrcode")
-                            .font(.system(size: 11.5, weight: .semibold))
+                        MaterialIcon(.qrCode2, size: 15)
                         Text("Show QR")
                     }
                 }
@@ -718,8 +712,7 @@ struct ConnectionHelperView: View {
                 }
 
                 HStack(spacing: 12) {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 22))
+                    MaterialIcon(.cloudUploadFill, size: 26)
                         .foregroundColor(isDropTargeted ? WarmTheme.accent : WarmTheme.inkTertiary)
 
                     VStack(alignment: .leading, spacing: 2) {
@@ -783,8 +776,7 @@ struct ConnectionHelperView: View {
                                 Button {
                                     dropServer.removeSharedFile(file)
                                 } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 10, weight: .bold))
+                                    MaterialIcon(.close, size: 14)
                                         .foregroundColor(WarmTheme.inkTertiary)
                                         .frame(width: 24, height: 24)
                                 }
@@ -876,8 +868,7 @@ struct ConnectionHelperView: View {
             }
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: copiedURL ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 11, weight: .semibold))
+                MaterialIcon(copiedURL ? .check : .contentCopy, size: 14)
                     .foregroundColor(copiedURL ? WarmTheme.teal : WarmTheme.inkSecondary)
                 Text(copiedURL ? "Link copied" : shortDisplayURL)
                     .font(.system(size: 11.5, design: .monospaced))
@@ -1026,8 +1017,7 @@ struct ConnectionHelperView: View {
                 }
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "questionmark.circle")
-                        .font(.system(size: 13.5, weight: .semibold))
+                    MaterialIcon(.help, size: 17)
                         .foregroundColor(WarmTheme.inkSecondary)
 
                     Text(title)
@@ -1036,8 +1026,7 @@ struct ConnectionHelperView: View {
 
                     Spacer()
 
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .bold))
+                    MaterialIcon(.chevronRight, size: 17)
                         .foregroundColor(WarmTheme.inkTertiary)
                         .rotationEffect(.degrees(isExpanded.wrappedValue ? 90 : 0))
                 }
@@ -1087,8 +1076,7 @@ struct ConnectionHelperView: View {
 
     private var missingADBCard: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 18))
+            MaterialIcon(.warningFill, size: 22)
                 .foregroundColor(WarmTheme.danger)
 
             VStack(alignment: .leading, spacing: 4) {
